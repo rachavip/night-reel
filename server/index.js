@@ -1,0 +1,260 @@
+'use strict';
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const fsp = fs.promises;
+const scan = require('./scan');
+const store = require('./store');
+
+const app = express();
+const PORT = process.env.PORT || 8422;
+
+app.use(express.json({ limit: '8mb' }));
+app.use(express.static(path.join(__dirname, '..', 'public')));
+
+store.init().catch(e => console.error('data init failed:', e));
+
+// 版本
+app.get('/api/version', async (req, res) => {
+  const v = await store.readJson(path.join(store.ROOT, 'version.json'), { version: '1.0' });
+  res.json({ version: v.version, date: v.date, highlights: v.highlights || [], notes: v.notes || [] });
+});
+
+// 媒体库列表
+app.get('/api/libraries', async (req, res) => {
+  res.json(await store.getLibraries());
+});
+
+// 试扫一层：添加路径预览
+app.post('/api/probe', async (req, res) => {
+  let { dir } = req.body || {};
+  if (!dir) return res.status(400).json({ error: 'dir required' });
+  dir = path.normalize(dir);
+  try {
+    const result = await scan.probe(dir);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+// 添加媒体库（可批量）
+app.post('/api/libraries', async (req, res) => {
+  const items = req.body.items || [];
+  for (const it of items) {
+    if (!it.path) continue;
+    const normalized = path.normalize(it.path);
+    await store.addLibrary({
+      id: store.keyOf(normalized),
+      path: normalized,
+      name: it.name || path.basename(normalized),
+      addedAt: Date.now(),
+    });
+  }
+  res.json(await store.getLibraries());
+});
+
+app.delete('/api/libraries/:id', async (req, res) => {
+  await store.removeLibrary(req.params.id);
+  res.json({ ok: true });
+});
+
+// 主页作品列表（刷新库时重扫 L1）
+app.get('/api/works', async (req, res) => {
+  const libs = await store.getLibraries();
+  const works = [];
+  for (const lib of libs) {
+    const ents = await scan.safeReaddir(lib.path);
+    for (const ent of ents) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const full = path.join(lib.path, ent.name);
+      const key = store.keyOf(full);
+      const meta = await store.getWorkMeta(key);
+      // 卡片上的集数：缓存里有就读缓存，没有就即时数一层（快）
+      let count = meta.count;
+      if (count === undefined) {
+        const inner = await scan.safeReaddir(full);
+        count = inner.filter(i => i.isFile() && scan.isMedia(i.name)).length || inner.filter(i => i.isDirectory()).length;
+      }
+      const cover = meta.cover || (await scan.findCover(full)) || null;
+      works.push({
+        key, name: ent.name, path: full,
+        count,
+        type: meta.type || (count ? 'mixed' : 'mixed'),
+        cover: cover ? '/api/image?path=' + encodeURIComponent(cover) : null,
+        intro: meta.intro || null,
+        addedAt: lib.addedAt || 0,
+      });
+    }
+  }
+  works.sort((a, b) => scan.naturalCompare(a.name, b.name));
+  res.json(works);
+});
+
+// 刷新库：重扫 L1，增量补作品、更新集数与简介初稿
+app.post('/api/refresh', async (req, res) => {
+  const libs = await store.getLibraries();
+  let added = 0, updated = 0;
+  for (const lib of libs) {
+    const ents = await scan.safeReaddir(lib.path);
+    for (const ent of ents) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const full = path.join(lib.path, ent.name);
+      const key = store.keyOf(full);
+      const meta = await store.getWorkMeta(key);
+      const inner = await scan.safeReaddir(full);
+      const entries = await scan.listEntries(full);
+      const count = entries.length;
+      const cover = await scan.findCover(full);
+      const patch = { count, type: scan.workType(entries) };
+      if (cover) patch.coverPath = cover;
+      if (!meta.intro) patch.intro = scan.makeIntro(ent.name, entries);
+      if (!meta.count) added++; else updated++;
+      await store.patchWorkMeta(key, patch);
+    }
+  }
+  res.json({ added, updated });
+});
+
+// 作品详情：分集列表（按需扫描）
+app.get('/api/work/:key/entries', async (req, res) => {
+  const works = await buildWorkMap();
+  const work = works[req.params.key];
+  if (!work) return res.status(404).json({ error: 'work not found' });
+  const entries = await scan.listEntries(work.path);
+  const meta = await store.getWorkMeta(work.key);
+  // 简介：若没有则生成并保存初稿
+  let intro = meta.intro;
+  if (!intro) {
+    intro = scan.makeIntro(work.name, entries);
+    await store.patchWorkMeta(work.key, { intro });
+  }
+  res.json({
+    work: { key: work.key, name: work.name, path: work.path, intro, cover: meta.cover || null },
+    entries: entries.map(e => ({
+      kind: e.kind, name: e.name, title: e.title, path: e.path,
+      num: e.num, empty: !!e.empty,
+      type: e.type || (e.files && e.files.length ? e.files[0].type : null),
+      count: e.count || 0,
+    })),
+  });
+});
+
+// 简介：读取 / 保存（手动覆盖优先）
+app.get('/api/work/:key/intro', async (req, res) => {
+  const meta = await store.getWorkMeta(req.params.key);
+  res.json({ intro: meta.intro || '' });
+});
+app.put('/api/work/:key/intro', async (req, res) => {
+  const { intro } = req.body || {};
+  await store.patchWorkMeta(req.params.key, { intro: String(intro || '') });
+  res.json({ ok: true });
+});
+
+// 分集内部文件（L3 / Tab 切换）
+app.get('/api/entry/files', async (req, res) => {
+  const dir = req.query.path;
+  if (!dir) return res.status(400).json({ error: 'path required' });
+  res.json(await scan.listFolderFiles(dir));
+});
+
+// 笔记
+app.get('/api/notes', async (req, res) => {
+  const { work, ep } = req.query;
+  if (!work || !ep) return res.json([]);
+  res.json(await store.getNotes(work, ep));
+});
+app.put('/api/notes', async (req, res) => {
+  const { work, ep, notes } = req.body || {};
+  if (!work || !ep || !Array.isArray(notes)) return res.status(400).json({ error: 'bad payload' });
+  await store.saveNotes(work, ep, notes);
+  res.json({ ok: true });
+});
+
+// 续播
+app.get('/api/progress', async (req, res) => {
+  const { work, ep } = req.query;
+  const meta = await store.getWorkMeta(work);
+  res.json({ position: (meta.progress && meta.progress[ep]) || 0 });
+});
+app.put('/api/progress', async (req, res) => {
+  const { work, ep, position } = req.body || {};
+  const meta = await store.getWorkMeta(work);
+  const progress = meta.progress || {};
+  progress[ep] = Number(position) || 0;
+  await store.patchWorkMeta(work, { progress });
+  res.json({ ok: true });
+});
+
+// 封面图（本地文件）— 只 Serve data/covers 与媒体目录下的封面，避免任意文件读取
+app.get('/api/image', async (req, res) => {
+  const p = req.query.path;
+  if (!p) return res.status(400).end();
+  const abs = path.resolve(p);
+  // 允许：data 目录内、或 basename 为 cover/poster/folder 的图片
+  const base = path.basename(abs).toLowerCase();
+  const allowed = abs.startsWith(store.DATA + path.sep) || /^(cover|poster|folder|thumb)/.test(base);
+  if (!allowed) return res.status(403).end();
+  res.sendFile(abs, err => { if (err && !res.headersSent) res.status(404).end(); });
+});
+
+// 媒体文件流：支持 HTTP Range 分段请求
+app.get('/api/media', async (req, res) => {
+  let p = req.query.path;
+  if (!p) return res.status(400).end();
+  p = path.resolve(p);
+  if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return res.status(404).end();
+  const stat = fs.statSync(p);
+  const ext = path.extname(p).slice(1).toLowerCase();
+  const mime = {
+    mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/opus',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+    pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8',
+    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
+  }[ext] || 'application/octet-stream';
+
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+    if (start >= stat.size) {
+      res.status(416).set('Content-Range', `bytes */${stat.size}`);
+      return res.end();
+    }
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      'Content-Type': mime,
+    });
+    fs.createReadStream(p, { start, end }).pipe(res);
+  } else {
+    res.writeHead(200, {
+      'Content-Length': stat.size,
+      'Content-Type': mime,
+      'Accept-Ranges': 'bytes',
+    });
+    fs.createReadStream(p).pipe(res);
+  }
+});
+
+async function buildWorkMap() {
+  const libs = await store.getLibraries();
+  const map = {};
+  for (const lib of libs) {
+    const ents = await scan.safeReaddir(lib.path);
+    for (const ent of ents) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const full = path.join(lib.path, ent.name);
+      map[store.keyOf(full)] = { key: store.keyOf(full), name: ent.name, path: full };
+    }
+  }
+  return map;
+}
+
+app.listen(PORT, () => {
+  console.log(`夜映 NightReel 已启动: http://localhost:${PORT}`);
+});

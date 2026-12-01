@@ -1,0 +1,16 @@
+{
+  "name": "night-reel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A local multimedia library for NAS and PC - scan, browse, play and take notes.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "4.21.2"
+  }
+}

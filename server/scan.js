@@ -1,0 +1,223 @@
+'use strict';
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+
+// 扩展名 → 类型。类型值同时用于前端渲染器选择。
+const EXT = {
+  video: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'ts', 'rmvb', 'mpg', 'mpeg', '3gp', 'vob'],
+  audio: ['mp3', 'm4a', 'aac', 'flac', 'wav', 'ape', 'wma', 'ogg', 'opus', 'alac', 'aiff', 'mid'],
+  image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'tif', 'tiff', 'heic'],
+  book:  ['pdf', 'epub', 'mobi', 'azw3', 'txt', 'docx', 'doc', 'md', 'rtf', 'djvu'],
+  web:   ['html', 'htm', 'url', 'mhtml'],
+};
+const EXT_MAP = {};
+for (const [t, list] of Object.entries(EXT)) for (const e of list) EXT_MAP[e] = t;
+const MEDIA_TYPES = new Set(['video', 'audio', 'image', 'book', 'web']);
+const COVER_NAMES = ['cover.jpg', 'cover.jpeg', 'cover.png', 'poster.jpg', 'poster.png', 'folder.jpg', 'folder.png'];
+
+function typeOf(name) {
+  const ext = path.extname(name).slice(1).toLowerCase();
+  return EXT_MAP[ext] || null;
+}
+function isMedia(name) { return !!typeOf(name); }
+function isMediaExt(ext) { return !!EXT_MAP[String(ext).toLowerCase()]; }
+
+// 从名称开头提取数字序号：支持 001 / Day01 / 第1课 / 01. / S01E02 等
+// 返回 { num, prefix }，num 为数值，prefix 为数字前的部分（用于分组）
+function extractNumber(name) {
+  const base = name.replace(/\.[^.]+$/, ''); // 去扩展名
+  let m = base.match(/^(\d+)/);
+  if (m) return { num: parseInt(m[1], 10), prefix: '' };
+  m = base.match(/^day\s*(\d+)/i);
+  if (m) return { num: parseInt(m[1], 10), prefix: 'Day' };
+  m = base.match(/^第\s*(\d+)/);
+  if (m) return { num: parseInt(m[1], 10), prefix: '第' };
+  m = base.match(/^s(\d+)e(\d+)/i);
+  if (m) return { num: parseInt(m[1], 10) * 1000 + parseInt(m[2], 10), prefix: 'S' };
+  return { num: null, prefix: '' };
+}
+
+function naturalCompare(a, b) {
+  const na = extractNumber(a), nb = extractNumber(b);
+  if (na.num !== null && nb.num !== null && na.num !== nb.num) return na.num - nb.num;
+  if ((na.num === null) !== (nb.num === null)) return na.num === null ? 1 : -1;
+  return a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
+}
+
+// 短标题：去掉编号前缀和扩展名，截到 max 字符
+function shortTitle(name, max = 28) {
+  let s = name.replace(/\.[^.]+$/, '');
+  s = s.replace(/^\d+[\s._-]+/, '');
+  s = s.replace(/^day\s*\d+[\s._-]*/i, '');
+  s = s.replace(/^第\s*\d+\s*[课集节回期]?[\s._：-]*/, '');
+  s = s.trim();
+  if (!s) s = name.replace(/\.[^.]+$/, '');
+  return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+async function safeReaddir(dir) {
+  try {
+    const ents = await fsp.readdir(dir, { withFileTypes: true });
+    return ents;
+  } catch (e) {
+    return [];
+  }
+}
+
+// 试扫一层：列出子文件夹及预判（添加媒体库时用）
+async function probe(dir) {
+  const ents = await safeReaddir(dir);
+  const folders = [];
+  for (const ent of ents) {
+    if (!ent.isDirectory()) continue;
+    const full = path.join(dir, ent.name);
+    let mediaCount = 0;
+    let childDirs = 0;
+    let subMedia = 0;
+    const inner = await safeReaddir(full);
+    for (const it of inner) {
+      if (it.isDirectory()) childDirs++;
+      else if (isMedia(it.name)) mediaCount++;
+    }
+    // 若本层没有直接媒体，抽查一层子文件夹（最多 5 个）判断是否为分集容器
+    if (mediaCount === 0 && childDirs > 0) {
+      const dirs = inner.filter(i => i.isDirectory()).slice(0, 5);
+      for (const d of dirs) {
+        const sub = await safeReaddir(path.join(full, d.name));
+        subMedia += sub.filter(i => i.isFile() && isMedia(i.name)).length;
+      }
+    }
+    const total = mediaCount + subMedia;
+    folders.push({
+      name: ent.name,
+      path: full,
+      mediaCount: total,
+      childDirs,
+      suggestion: total > 0 ? 'add' : 'skip',
+      systemLike: /^(chrome|docker|node_modules|\.|系统|配置|影视源|软件|视频源)/i.test(ent.name),
+    });
+  }
+  folders.sort((a, b) => naturalCompare(a.name, b.name));
+  if (folders.length > 30) await new Promise(r => setImmediate(r));
+  return { dir, folders };
+}
+
+// 扫描一个作品目录 → 分集列表（L2）
+// 规则：目录内的媒体文件 + 子文件夹都算一集；空文件夹保留条目；缺号由调用方按 num 处理
+async function listEntries(dir) {
+  const ents = await safeReaddir(dir);
+  const items = [];
+  for (const ent of ents) {
+    if (ent.name.startsWith('.')) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      const inner = await safeReaddir(full);
+      const files = inner.filter(i => i.isFile() && isMedia(i.name));
+      const subDirs = inner.filter(i => i.isDirectory());
+      const fileList = files.map(f => ({
+        name: f.name,
+        path: path.join(full, f.name),
+        type: typeOf(f.name),
+        title: shortTitle(f.name),
+      }));
+      // 主类型优先级：视频 > 音频 > 图书 > 图片 > 网页
+      const PRIORITY = ['video', 'audio', 'image', 'book', 'web'];
+      const topType = PRIORITY.find(t => fileList.some(f => f.type === t)) || null;
+      items.push({
+        kind: 'folder',
+        name: ent.name,
+        path: full,
+        title: shortTitle(ent.name),
+        ...extractNumber(ent.name),
+        type: topType,
+        count: files.length,
+        empty: files.length === 0 && subDirs.length === 0,
+        files: fileList,
+        subDirs: subDirs.map(d => d.name),
+      });
+    } else if (ent.isFile() && isMedia(ent.name)) {
+      items.push({
+        kind: 'file',
+        name: ent.name,
+        path: full,
+        title: shortTitle(ent.name),
+        type: typeOf(ent.name),
+        ...extractNumber(ent.name),
+      });
+    }
+  }
+  items.sort((a, b) => naturalCompare(a.name, b.name));
+  return items;
+}
+
+// 扫描一个分集文件夹内部 → Tab 列表（L3）或附件
+async function listFolderFiles(dir) {
+  const ents = await safeReaddir(dir);
+  const files = [];
+  const dirs = [];
+  for (const ent of ents) {
+    if (ent.name.startsWith('.')) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      const inner = await safeReaddir(full);
+      const media = inner.filter(i => i.isFile() && isMedia(i.name));
+      dirs.push({
+        name: ent.name, path: full, title: shortTitle(ent.name),
+        files: media.map(f => ({ name: f.name, path: path.join(full, f.name), type: typeOf(f.name), title: shortTitle(f.name) })),
+      });
+    } else if (isMedia(ent.name)) {
+      files.push({ name: ent.name, path: full, type: typeOf(ent.name), title: shortTitle(ent.name) });
+    }
+  }
+  files.sort((a, b) => naturalCompare(a.name, b.name));
+  // 去掉空目录
+  const activeDirs = dirs.filter(d => d.files.length > 0);
+  return { files, dirs: activeDirs };
+}
+
+// 生成简介初稿
+function makeIntro(workName, entries) {
+  const counts = {};
+  for (const e of entries) {
+    const t = e.kind === 'folder'
+      ? (e.type || (e.subDirs.length ? 'mixed' : 'empty'))
+      : e.type;
+    counts[t] = (counts[t] || 0) + 1;
+  }
+  const label = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', mixed: '混合', empty: '空条目' };
+  const parts = Object.entries(counts).map(([k, v]) => `${v} ${label[k] || k}`);
+  const ep = entries.length;
+  return `本作品「${workName}」共 ${ep} 个分集：${parts.join('、')}。内容由本地目录自动识别生成，可手动编辑补充。`;
+}
+
+// 找封面：目录内 cover/poster
+async function findCover(dir) {
+  const ents = await safeReaddir(dir);
+  for (const n of COVER_NAMES) {
+    if (ents.some(e => e.name.toLowerCase() === n)) return path.join(dir, n);
+  }
+  for (const e of ents) {
+    if (e.isFile() && /^(cover|poster|thumb)/i.test(e.name) && ['jpg','jpeg','png','webp'].includes(path.extname(e.name).slice(1).toLowerCase())) {
+      return path.join(dir, e.name);
+    }
+  }
+  return null;
+}
+
+// 作品类型：按分集类型统计取多数
+function workType(entries) {
+  const counts = {};
+  for (const e of entries) {
+    const t = e.kind === 'folder' ? (e.files.length ? e.files[0].type : null) : e.type;
+    if (t) counts[t] = (counts[t] || 0) + 1;
+  }
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  return top ? top[0] : 'mixed';
+}
+
+module.exports = {
+  EXT, EXT_MAP, MEDIA_TYPES, typeOf, isMedia, isMediaExt,
+  extractNumber, naturalCompare, shortTitle,
+  probe, listEntries, listFolderFiles, makeIntro, findCover, workType, safeReaddir,
+};

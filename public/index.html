@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夜映 NightReel</title>
+<link rel="icon" type="image/svg+xml" href="/img/logo.svg">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="b-first">夜</span><span class="b-last">映</span></div>
+  <nav class="topnav">
+    <a href="/" class="active">首页</a>
+    <button id="btnAdd">添加媒体库</button>
+    <button id="btnRefresh">刷新库</button>
+  </nav>
+  <input class="search-box" id="search" placeholder="搜索标题…">
+  <button class="btn" id="btnVersion">版本</button>
+</header>
+
+<main class="container">
+  <div class="toolbar">
+    <div id="cats" style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="chip active" data-cat="all">全部</button>
+      <button class="chip" data-cat="video">视频</button>
+      <button class="chip" data-cat="audio">音频</button>
+      <button class="chip" data-cat="book">图书</button>
+      <button class="chip" data-cat="image">图文</button>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn btn-sm" id="sortBtn">排序：添加时间</button>
+    <span id="countHint" class="hint" style="margin:0"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>
+    <h2>媒体库还是空的</h2>
+    <p>点右上角「添加媒体库」，输入路径后勾选要收录的文件夹。</p>
+    <button class="btn btn-primary" id="emptyAdd">添加媒体库</button>
+  </div>
+</main>
+
+<div class="modal-mask" id="addModal" hidden>
+  <div class="modal">
+    <div class="modal-head"><h3>添加媒体库</h3><button class="close-x" data-close="addModal">×</button></div>
+    <div class="modal-body">
+      <input class="path-input" id="pathInput" placeholder="输入路径，例如 G:\BaiduNetdiskDownload 或 \\flyos\Media">
+      <p class="hint">支持本地盘、UNC 网络路径（如 \\flyos）和映射盘（如 Z:\）。输入后先试扫一层，再勾选要收录的文件夹。</p>
+      <button class="btn btn-primary" id="btnProbe">试扫路径</button>
+      <div id="probeResult" style="margin-top:16px"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="addModal">取消</button>
+      <button class="btn btn-primary" id="btnConfirmAdd" hidden>添加选中</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="versionModal" hidden>
+  <div class="modal" style="width:min(560px,100%)">
+    <div class="modal-head"><h3>版本信息</h3><button class="close-x" data-close="versionModal">×</button></div>
+    <div class="modal-body" id="versionBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/js/home.js"></script>
+</body>
+</html>

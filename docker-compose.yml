@@ -1,0 +1,11 @@
+services:
+  night-reel:
+    image: ghcr.nju.edu.cn/rachavip/night-reel:latest
+    container_name: night-reel
+    ports:
+      - "8422:8080"
+    volumes:
+      - ./data:/app/data
+      # ↓ 改成 NAS 上放影音的目录，容器内固定挂到 /media，添加媒体库时填 /media/xxx
+      - /vol1/1000/media:/media
+    restart: unless-stopped

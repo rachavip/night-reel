@@ -1,0 +1,7 @@
+node_modules/
+data/*.json
+data/notes/
+data/covers/
+data/uploads/
+*.log
+.DS_Store

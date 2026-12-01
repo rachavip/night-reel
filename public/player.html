@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>播放 - 夜映 NightReel</title>
+<link rel="icon" type="image/svg+xml" href="/img/logo.svg">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="b-first">夜</span><span class="b-last">映</span></div>
+  <nav class="topnav"><a href="/">← 返回首页</a></nav>
+  <div class="spacer"></div>
+</header>
+
+<main class="container">
+  <div class="player-layout">
+    <section>
+      <h1 class="work-title" id="workTitle">加载中…</h1>
+      <div class="work-path" id="workPath"></div>
+
+      <div class="intro-box" id="introBox">
+        <div class="intro-text" id="introText"></div>
+        <div class="intro-edit">
+          <textarea id="introInput"></textarea>
+          <div class="intro-actions">
+            <button class="btn btn-sm" id="introCancel">取消</button>
+            <button class="btn btn-primary btn-sm" id="introSave">保存</button>
+          </div>
+        </div>
+        <div style="text-align:right;margin-top:4px">
+          <button class="btn btn-sm" id="introEdit">编辑简介</button>
+        </div>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="placeholder"><div class="big">▶</div><div>选择一个分集开始播放</div></div>
+      </div>
+      <div class="controls" id="controls" hidden>
+        <button id="playBtn">暂停</button>
+        <span class="time-label" id="timeLabel">00:00 / 00:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0">
+        <select id="rateSel">
+          <option value="0.5">0.5x</option><option value="0.75">0.75x</option>
+          <option value="1" selected>1x</option><option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option><option value="2">2x</option>
+        </select>
+        <button id="pipBtn">画中画</button>
+        <button id="fullBtn">全屏</button>
+        <button id="prevBtn">上一集</button>
+        <button id="nextBtn">下一集</button>
+      </div>
+      <div class="tab-bar" id="tabBar"></div>
+
+      <div class="notes-box">
+        <div class="notes-head">
+          <h3>本集笔记</h3>
+          <div>
+            <button class="btn btn-sm" id="sortNotes">排序：时间点</button>
+          </div>
+        </div>
+        <div class="note-compose">
+          <textarea id="noteInput" placeholder="记点什么…（播放时会自动带上时间点）"></textarea>
+          <div class="row">
+            <span class="note-time-chip" id="noteTime">纯文字</span>
+            <button class="btn btn-primary btn-sm" id="noteAdd">添加笔记</button>
+          </div>
+        </div>
+        <div class="note-list" id="noteList"></div>
+      </div>
+    </section>
+
+    <aside class="ep-panel">
+      <div class="ep-head"><span>分集列表</span><span id="epCount" class="hint" style="margin:0"></span></div>
+      <div style="padding:8px"><input class="ep-search" id="epSearch" placeholder="筛选分集…"></div>
+      <div class="ep-list" id="epList"></div>
+    </aside>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="/js/player.js"></script>
+</body>
+</html>
