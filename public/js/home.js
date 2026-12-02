@@ -173,6 +173,16 @@ $('btnRefresh').onclick = () => loadWorks(true);
 
   api('/api/version').then(v => {
     render(v);
+    // 按运行环境切换添加路径的提示文案
+    const hint = $('pathHint');
+    if (hint) {
+      if (v.env === 'windows') {
+        hint.textContent = '支持本地盘（G:\\BaiduNetdiskDownload）、UNC 网络路径（\\flyos）和映射盘（Z:\\）。输入后先试扫一层，再勾选要收录的文件夹。';
+      } else if (v.env === 'linux') {
+        hint.textContent = '输入 NAS 上的原生路径，例如 /vol1/1000/Media。输入后先试扫一层，再勾选要收录的文件夹。';
+      }
+      // docker 环境保持 HTML 里的默认文案（容器内挂载路径）
+    }
     const c = cachedCheck();
     if (c) markBadge(c);
     else api('/api/version/check').then(d => {

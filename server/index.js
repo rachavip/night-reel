@@ -14,10 +14,15 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 
 store.init().catch(e => console.error('data init failed:', e));
 
-// 版本
+// 版本（附带运行环境，前端按环境显示不同的路径提示）
 const versionStore = require('./version');
+function detectEnv() {
+  if (fs.existsSync('/.dockerenv')) return 'docker';
+  if (process.platform === 'win32') return 'windows';
+  return 'linux';
+}
 app.get('/api/version', (req, res) => {
-  res.json(versionStore.local());
+  res.json({ ...versionStore.local(), env: detectEnv() });
 });
 app.get('/api/version/check', async (req, res) => {
   res.json(await versionStore.checkRemote());
@@ -33,6 +38,15 @@ app.post('/api/probe', async (req, res) => {
   let { dir } = req.body || {};
   if (!dir) return res.status(400).json({ error: 'dir required' });
   dir = path.normalize(dir);
+  if (!fs.existsSync(dir)) {
+    const env = detectEnv();
+    const msg = env === 'docker'
+      ? '容器内不存在此路径。NAS 原生路径（如 /vol1/1000/视频）必须先在 compose 里挂载才能访问，挂载后填挂载路径（如 /media）。可以输入 / 点试扫，查看容器里实际有哪些目录。'
+      : env === 'windows'
+        ? '路径不存在，请检查盘符和拼写（如 G:\\BaiduNetdiskDownload 或 \\\\flyos\\Media）。'
+        : '路径不存在，请检查拼写。';
+    return res.status(400).json({ error: msg });
+  }
   try {
     const result = await scan.probe(dir);
     res.json(result);

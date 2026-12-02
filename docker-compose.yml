@@ -1,6 +1,6 @@
 services:
   night-reel:
-    image: ghcr.nju.edu.cn/rachavip/night-reel:latest
+    image: ghcr.io/rachavip/night-reel:latest
     container_name: night-reel
     ports:
       - "8422:8080"
