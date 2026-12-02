@@ -16,7 +16,18 @@
     <button id="btnRefresh">刷新库</button>
   </nav>
   <input class="search-box" id="search" placeholder="搜索标题…">
-  <button class="btn" id="btnVersion">版本</button>
+  <div class="version-wrap">
+    <button class="version-badge" id="version-badge" aria-expanded="false">当前版本</button>
+    <div class="version-pop" id="version-pop" hidden>
+      <div class="version-pop-head"><strong id="version-current">版本</strong><button type="button" class="version-close" id="version-close" aria-label="关闭版本信息">×</button></div>
+      <p class="version-date" id="version-date"></p>
+      <ul class="version-notes" id="version-notes"></ul>
+      <div class="version-check">
+        <button type="button" class="version-check-btn" id="version-check-btn">检查更新</button>
+        <span class="version-result" id="version-result"></span>
+      </div>
+    </div>
+  </div>
 </header>
 
 <main class="container">
@@ -53,13 +64,6 @@
       <button class="btn" data-close="addModal">取消</button>
       <button class="btn btn-primary" id="btnConfirmAdd" hidden>添加选中</button>
     </div>
-  </div>
-</div>
-
-<div class="modal-mask" id="versionModal" hidden>
-  <div class="modal" style="width:min(560px,100%)">
-    <div class="modal-head"><h3>版本信息</h3><button class="close-x" data-close="versionModal">×</button></div>
-    <div class="modal-body" id="versionBody"></div>
   </div>
 </div>
 

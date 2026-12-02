@@ -5,3 +5,9 @@ data/covers/
 data/uploads/
 *.log
 .DS_Store
+
+.image-blobs/
+.layer-digest
+.blobs.txt
+manifest.json
+index.json

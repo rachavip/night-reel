@@ -6,6 +6,7 @@ const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA = path.join(ROOT, 'data');
+const DEMO_DIR = path.join(ROOT, 'demo-media');
 const NOTE_DIR = path.join(DATA, 'notes');
 const COVER_DIR = path.join(DATA, 'covers');
 const UP_DIR = path.join(DATA, 'uploads');
@@ -22,7 +23,14 @@ async function init() {
   await fsp.mkdir(NOTE_DIR, { recursive: true });
   await fsp.mkdir(COVER_DIR, { recursive: true });
   await fsp.mkdir(UP_DIR, { recursive: true });
-  if (!fs.existsSync(LIB_FILE)) await writeJson(LIB_FILE, []);
+  if (!fs.existsSync(LIB_FILE)) {
+    await writeJson(LIB_FILE, []);
+    // 首次启动（全新部署）：自动挂上内置演示库，页面不至于空白。
+    // 只在 libraries.json 不存在时执行一次，用户之后删掉演示库不会复活。
+    if (fs.existsSync(DEMO_DIR)) {
+      await addLibrary({ id: 'demo', path: DEMO_DIR, name: '演示与使用说明', addedAt: Date.now() });
+    }
+  }
   if (!fs.existsSync(META_FILE)) await writeJson(META_FILE, {});
 }
 
@@ -74,7 +82,7 @@ async function getNotes(workKey, epKey) { return readJson(noteFile(workKey, epKe
 async function saveNotes(workKey, epKey, notes) { return writeJson(noteFile(workKey, epKey), notes); }
 
 module.exports = {
-  ROOT, DATA, NOTE_DIR, COVER_DIR, UP_DIR,
+  ROOT, DATA, DEMO_DIR, NOTE_DIR, COVER_DIR, UP_DIR,
   keyOf, init, readJson, writeJson,
   getLibraries, setLibraries, addLibrary, removeLibrary,
   getMeta, getWorkMeta, patchWorkMeta,

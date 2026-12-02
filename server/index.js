@@ -15,9 +15,12 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 store.init().catch(e => console.error('data init failed:', e));
 
 // 版本
-app.get('/api/version', async (req, res) => {
-  const v = await store.readJson(path.join(store.ROOT, 'version.json'), { version: '1.0' });
-  res.json({ version: v.version, date: v.date, highlights: v.highlights || [], notes: v.notes || [] });
+const versionStore = require('./version');
+app.get('/api/version', (req, res) => {
+  res.json(versionStore.local());
+});
+app.get('/api/version/check', async (req, res) => {
+  res.json(await versionStore.checkRemote());
 });
 
 // 媒体库列表
