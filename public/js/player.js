@@ -71,22 +71,36 @@ $('introSave').onclick = async () => {
 
 function renderEpList(filter = '') {
   const list = entries.map((e, i) => ({ e, i })).filter(({ e }) => !filter || (e.title + e.name).toLowerCase().includes(filter.toLowerCase()));
-  $('epList').innerHTML = list.map(({ e, i }) => {
-    const numLabel = e.num !== null ? String(e.num).padStart(3, '0') : '—';
+  let html = '';
+  for (const { e, i } of list) {
+    const numLabel = e.num !== null ? String(e.num).padStart(3, '0') : String(i + 1).padStart(3, '0');
     const t = e.empty ? 'empty' : (e.type || (e.kind === 'folder' ? 'folder' : 'mixed'));
-    return `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" title="${esc(e.name)}">
+    html += `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" data-file="-1" title="${esc(e.name)}">
       <span class="ep-num">${numLabel}</span>
       <span style="flex:1">${esc(e.title || e.name)}</span>
       <span class="ep-type" style="background:${TYPE_COLOR[t] || '#6b7280'}22;color:${TYPE_COLOR[t] || '#6b7280'}">${TYPE_LABEL[t] || '分集'}</span>
-    </div>${e.kind === 'folder' && e.count ? `<div class="ep-sub">${e.count} 个文件</div>` : ''}`;
-  }).join('') || '<div class="empty-hint">没有匹配的分集</div>';
+    </div>${e.kind === 'folder' && e.count ? `<div class="ep-sub">${e.count} 个文件 · 点击播放自动连播</div>` : ''}`;
+    // 文件夹分集：内部文件直接展开到下一级，点击单个文件即播；显示完整文件名（含扩展名）
+    if (e.kind === 'folder' && (e.files || []).length) {
+      e.files.forEach((f, fi) => {
+        const ft = f.type || 'mixed';
+        const childActive = i === curIndex && curTab === fi;
+        html += `<div class="ep-item ep-child ${childActive ? 'active' : ''}" data-i="${i}" data-file="${fi}" title="${esc(f.name)}">
+          <span class="ep-num">${String(fi + 1).padStart(3, '0')}</span>
+          <span style="flex:1">${esc(f.name)}</span>
+          <span class="ep-type" style="background:${TYPE_COLOR[ft] || '#6b7280'}22;color:${TYPE_COLOR[ft] || '#6b7280'}">${TYPE_LABEL[ft] || '文件'}</span>
+        </div>`;
+      });
+    }
+  }
+  $('epList').innerHTML = html || '<div class="empty-hint">没有匹配的分集</div>';
   $('epList').querySelectorAll('.ep-item').forEach(el => {
-    el.onclick = () => selectEntry(Number(el.dataset.i));
+    el.onclick = () => selectEntry(Number(el.dataset.i), Number(el.dataset.file), true);
   });
 }
 $('epSearch').addEventListener('input', e => renderEpList(e.target.value.trim()));
 
-async function selectEntry(i) {
+async function selectEntry(i, fileIdx = 0, auto = false) {
   stopPlayer();
   curIndex = i;
   const e = entries[i];
@@ -101,14 +115,18 @@ async function selectEntry(i) {
   if (e.kind === 'folder') {
     const r = await api(`/api/entry/files?path=${encodeURIComponent(e.path)}`);
     tabs = [...r.files, ...r.dirs.flatMap(d => d.files.map(f => ({ ...f, group: d.name })))];
-    curTab = 0;
+    curTab = Math.min(Math.max(0, fileIdx), Math.max(0, tabs.length - 1));
     renderTabs();
-    if (tabs.length) await showTab(0);
+    if (tabs.length) await showTab(curTab, { auto });
+    else {
+      stage.innerHTML = '<div class="placeholder"><div class="big">—</div><div>本文件夹无文件</div></div>';
+      $('controls').hidden = true;
+    }
   } else {
     tabs = [{ name: e.name, path: e.path, type: e.type, title: e.title }];
     curTab = 0;
     renderTabs();
-    await showTab(0);
+    await showTab(0, { auto });
   }
   await loadNotes();
 }
@@ -118,7 +136,7 @@ function renderTabs() {
     <button class="tab ${i === curTab ? 'active' : ''}" data-i="${i}">${t.group ? esc(t.group) + ' / ' : ''}${esc(t.title || t.name)}</button>
   `).join('');
   $('tabBar').querySelectorAll('.tab').forEach(el => {
-    el.onclick = () => { curTab = Number(el.dataset.i); renderTabs(); showTab(curTab); };
+    el.onclick = () => { curTab = Number(el.dataset.i); renderTabs(); showTab(curTab, { auto: true }); };
   });
 }
 
@@ -127,13 +145,34 @@ function stopPlayer() {
   $('controls').hidden = true;
 }
 
-function bindMediaControls(isAudio) {
+function bindMediaControls(isAudio, auto = false) {
+  // 音频用不上画中画/全屏，直接隐藏
+  $('pipBtn').hidden = isAudio;
+  $('fullBtn').hidden = isAudio;
   player.onloadedmetadata = async () => {
     const p = await api(`/api/progress?work=${encodeURIComponent(key)}&ep=${encodeURIComponent(epKey(curEntry()))}`);
     lastPosition = p.position || 0;
     if (lastPosition > 5 && lastPosition < player.duration - 5 && isFinite(player.duration)) {
       player.currentTime = lastPosition;
       toast(`上次看到 ${fmtTime(lastPosition)}`);
+    }
+    if (auto) player.play().catch(() => {});
+  };
+  // 播放状态与按钮文字同步（自动播放时按钮文字也要跟着变）
+  player.onplay = () => { $('playBtn').textContent = '暂停'; };
+  player.onpause = () => { $('playBtn').textContent = '播放'; };
+  // 播完自动连播：文件夹分集先走完内部文件，再跳下一个分集
+  player.onended = async () => {
+    $('playBtn').textContent = '播放';
+    const e = curEntry();
+    if (e && e.kind === 'folder' && curTab < tabs.length - 1) {
+      curTab++;
+      renderTabs();
+      await showTab(curTab, { auto: true });
+    } else {
+      for (let n = curIndex + 1; n < entries.length; n++) {
+        if (!entries[n].empty) { await selectEntry(n, 0, true); break; }
+      }
     }
   };
   player.ontimeupdate = () => {
@@ -153,14 +192,35 @@ function bindMediaControls(isAudio) {
     else { player.pause(); $('playBtn').textContent = '播放'; }
   };
   $('seek').oninput = e => { if (player && player.duration) player.currentTime = e.target.value / 1000 * player.duration; };
+  // 音量：静音切换 + 滑杆（补上原生控制条去掉后的音量功能）
+  $('muteBtn').onclick = () => {
+    if (!player) return;
+    player.muted = !player.muted;
+    $('muteBtn').textContent = player.muted ? '静音' : '声音';
+  };
+  $('volume').oninput = e => {
+    if (!player) return;
+    player.volume = e.target.value / 100;
+    player.muted = false;
+    $('muteBtn').textContent = '声音';
+  };
   $('rateSel').onchange = e => { if (player) player.playbackRate = Number(e.target.value); };
   $('pipBtn').onclick = async () => { if (isAudio) return; try { await player.requestPictureInPicture(); } catch (_) { toast('浏览器不支持画中画'); } };
   $('fullBtn').onclick = () => { if (player.requestFullscreen) player.requestFullscreen(); };
-  $('prevBtn').onclick = () => selectEntry(Math.max(0, curIndex - 1));
-  $('nextBtn').onclick = () => selectEntry(Math.min(entries.length - 1, curIndex + 1));
+  // 上一集/下一集：文件夹分集先在内部文件间切换，到头再跳分集
+  $('prevBtn').onclick = async () => {
+    const e = curEntry();
+    if (e && e.kind === 'folder' && curTab > 0) { curTab--; renderTabs(); await showTab(curTab, { auto: player && !player.paused }); }
+    else await selectEntry(Math.max(0, curIndex - 1), 0, true);
+  };
+  $('nextBtn').onclick = async () => {
+    const e = curEntry();
+    if (e && e.kind === 'folder' && curTab < tabs.length - 1) { curTab++; renderTabs(); await showTab(curTab, { auto: player && !player.paused }); }
+    else await selectEntry(Math.min(entries.length - 1, curIndex + 1), 0, true);
+  };
 }
 
-async function showTab(i) {
+async function showTab(i, opts = {}) {
   const t = tabs[i];
   if (!t) return;
   const stage = $('stage');
@@ -171,27 +231,26 @@ async function showTab(i) {
 
   if (t.type === 'video') {
     // 视频：黑色 16:9 大框
-    stage.innerHTML = `<video id="mediaPlayer" controls playsinline></video>`;
+    stage.innerHTML = `<video id="mediaPlayer" playsinline></video>`;
     player = $('mediaPlayer');
     player.src = `/api/media?path=${encodeURIComponent(t.path)}`;
     $('controls').hidden = false;
-    bindMediaControls(false);
+    bindMediaControls(false, !!opts.auto);
   } else if (t.type === 'audio') {
-    // 音频：浅色卡片，封面 + 标题 + 音频播放器，不用黑框
+    // 音频：浅色卡片，封面 + 标题，不用黑框；文件名与画中画/全屏都不显示
     stage.classList.add('stage-audio');
     stage.innerHTML = `
       <div class="audio-card">
         <div class="audio-cover"><div class="cover-art">♪</div></div>
         <div class="audio-info">
           <div class="audio-name">${esc(t.title || t.name)}</div>
-          <div class="audio-file">${esc(t.name)}</div>
         </div>
         <audio id="mediaPlayer" style="width:100%"></audio>
       </div>`;
     player = $('mediaPlayer');
     player.src = `/api/media?path=${encodeURIComponent(t.path)}`;
     $('controls').hidden = false;
-    bindMediaControls(true);
+    bindMediaControls(true, !!opts.auto);
   } else if (t.type === 'image') {
     // 图片：白色查看区，自适应 + 放大
     stage.classList.add('stage-view');
@@ -207,11 +266,24 @@ async function showTab(i) {
     const ext = (t.name.split('.').pop() || '').toLowerCase();
     const src = `/api/media?path=${encodeURIComponent(t.path)}`;
     if (ext === 'pdf') {
+      // PDF：自建阅读器（页码输入 + 滚轮翻页 + 缩放），不用浏览器自带查看器
+      stage.classList.add('stage-pdf');
       stage.innerHTML = `
-        <div class="view-toolbar"><button class="btn btn-sm" id="zoomDoc">放大查看</button></div>
-        <iframe class="view-doc" src="${src}" title="${esc(t.title)}"></iframe>`;
+        <div class="pdf-viewer">
+          <div class="pdf-toolbar">
+            <button id="pdfPrevPage" title="上一页">上一页</button>
+            <input id="pdfPageInput" type="number" min="1" value="1" aria-label="页码">
+            <span class="pdf-page-total">/ <span id="pdfPageTotal">-</span> 页</span>
+            <button id="pdfNextPage" title="下一页">下一页</button>
+            <span class="pdf-gap"></span>
+            <button id="pdfZoomOut" title="缩小">−</button>
+            <span id="pdfZoomLabel">适应</span>
+            <button id="pdfZoomIn" title="放大">＋</button>
+          </div>
+          <div class="pdf-scroll" id="pdfScroll"><canvas id="pdfCanvas"></canvas></div>
+        </div>`;
       $('controls').hidden = true;
-      $('zoomDoc').onclick = () => openLightbox(src, 'pdf');
+      initPdfViewer(src);
     } else if (ext === 'txt' || ext === 'md') {
       const r = await fetch(src);
       const text = await r.text();
@@ -331,3 +403,92 @@ $('sortNotes').onclick = () => {
 };
 
 load();
+
+// ---------- 自建 PDF 阅读器 ----------
+let pdfState = null; // { doc, page, zoom, rendering, pending }
+
+async function initPdfViewer(src) {
+  const lib = window.pdfjsLib;
+  if (!lib) {
+    $('pdfScroll').innerHTML = '<div class="notice"><h4>PDF 组件加载失败</h4>请刷新页面重试。</div>';
+    return;
+  }
+  lib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.js';
+  try {
+    const doc = await lib.getDocument({ url: src }).promise;
+    pdfState = { doc, page: 1, zoom: 0, rendering: false, pending: false };
+    $('pdfPageTotal').textContent = doc.numPages;
+    $('pdfPageInput').max = doc.numPages;
+    bindPdfEvents();
+    await renderPdfPage();
+    // 等布局稳定后再渲染一次，保证"适应"缩放算准
+    setTimeout(() => { pdfState && renderPdfPage(); }, 150);
+  } catch (e) {
+    $('pdfScroll').innerHTML = `<div class="notice"><h4>打开失败</h4>${esc(e.message || String(e))}</div>`;
+  }
+}
+
+async function renderPdfPage() {
+  if (!pdfState) return;
+  if (pdfState.rendering) { pdfState.pending = true; return; }
+  pdfState.rendering = true;
+  try {
+    const { doc, page: num } = pdfState;
+    const p = await doc.getPage(num);
+    const canvas = $('pdfCanvas');
+    const scroll = $('pdfScroll');
+    if (!canvas || !scroll) { pdfState.rendering = false; return; }
+    const vp1 = p.getViewport({ scale: 1 });
+    const scale = pdfState.zoom > 0
+      ? pdfState.zoom
+      : Math.max(0.1, Math.min((scroll.clientHeight - 20) / vp1.height, (scroll.clientWidth - 20) / vp1.width));
+    const vp = p.getViewport({ scale });
+    canvas.width = vp.width;
+    canvas.height = vp.height;
+    await p.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    $('pdfPageInput').value = num;
+  } catch (e) { /* 渲染被新页面打断属正常 */ }
+  pdfState.rendering = false;
+  if (pdfState.pending) { pdfState.pending = false; renderPdfPage(); }
+}
+
+function gotoPdfPage(n) {
+  if (!pdfState) return;
+  const total = pdfState.doc.numPages;
+  pdfState.page = Math.min(Math.max(1, n), total);
+  $('pdfScroll').scrollTop = 0;
+  renderPdfPage();
+}
+
+function bindPdfEvents() {
+  // 页码直接输入，回车或失焦生效
+  $('pdfPageInput').onchange = e => gotoPdfPage(Number(e.target.value) || 1);
+  $('pdfPageInput').onkeydown = e => { if (e.key === 'Enter') $('pdfPageInput').onchange(e); };
+  $('pdfPrevPage').onclick = () => gotoPdfPage(pdfState.page - 1);
+  $('pdfNextPage').onclick = () => gotoPdfPage(pdfState.page + 1);
+  // 缩放：＋/− 步进 25%
+  $('pdfZoomIn').onclick = () => {
+    pdfState.zoom = Math.min(4, (pdfState.zoom || 1) + 0.25);
+    $('pdfZoomLabel').textContent = Math.round(pdfState.zoom * 100) + '%';
+    renderPdfPage();
+  };
+  $('pdfZoomOut').onclick = () => {
+    pdfState.zoom = Math.max(0.25, (pdfState.zoom || 1) - 0.25);
+    $('pdfZoomLabel').textContent = Math.round(pdfState.zoom * 100) + '%';
+    renderPdfPage();
+  };
+  // 滚轮翻页：页面内容滚到顶/底后，继续滚就翻上/下一页
+  let wheelTime = 0;
+  $('pdfScroll').addEventListener('wheel', e => {
+    const scroll = $('pdfScroll');
+    const atTop = scroll.scrollTop <= 0;
+    const atBottom = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
+    if (e.deltaY > 0 && atBottom) {
+      e.preventDefault();
+      if (Date.now() - wheelTime > 350) { wheelTime = Date.now(); gotoPdfPage(pdfState.page + 1); }
+    } else if (e.deltaY < 0 && atTop) {
+      e.preventDefault();
+      if (Date.now() - wheelTime > 350) { wheelTime = Date.now(); gotoPdfPage(pdfState.page - 1); }
+    }
+  }, { passive: false });
+}

@@ -41,6 +41,8 @@
         <button id="playBtn">暂停</button>
         <span class="time-label" id="timeLabel">00:00 / 00:00</span>
         <input type="range" id="seek" min="0" max="1000" value="0">
+        <button id="muteBtn">声音</button>
+        <input type="range" id="volume" min="0" max="100" value="100" style="width:70px">
         <select id="rateSel">
           <option value="0.5">0.5x</option><option value="0.75">0.75x</option>
           <option value="1" selected>1x</option><option value="1.25">1.25x</option>
@@ -80,6 +82,7 @@
 </main>
 
 <div class="toast" id="toast"></div>
+<script src="/vendor/pdf.min.js"></script>
 <script src="/js/player.js"></script>
 </body>
 </html>
