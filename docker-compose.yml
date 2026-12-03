@@ -3,9 +3,15 @@ services:
     image: ghcr.io/rachavip/night-reel:latest
     container_name: night-reel
     ports:
+      # 冒号前面：对外访问端口，浏览器访问 http://NAS的IP:8422 用的就是它，想换端口只改这里
+      # 冒号后面：容器内固定端口，别动
       - "8422:8080"
     volumes:
+      # 数据目录：设置、简介、笔记、封面都存这里，跟着 compose 文件走，一般不用动
       - ./data:/app/data
-      # ↓ 改成 NAS 上放影音的目录，容器内固定挂到 /media，添加媒体库时填 /media/xxx
+      # ↓ 媒体源目录：冒号（:）前面换成自己的本地路径（NAS 上放影音视频的那个文件夹）
+      #   冒号后面的 /media 是容器内固定挂载点，别动；网页里添加媒体库时直接填 /media
+      #   例：- /vol1/1000/视频:/media
       - /vol1/1000/media:/media
     restart: unless-stopped
+    # ↑ 开机自启、容器挂了自动拉起，别动

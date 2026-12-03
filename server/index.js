@@ -69,6 +69,40 @@ app.post('/api/auth/change', requireAuth, async (req, res) => {
 
 app.get('/api/auth/check', requireAuth, (req, res) => res.json({ ok: true }));
 
+// ---------- 外观（站名 / 主题 / 壁纸） ----------
+// 读取公开：任何页面加载时都要拿到站名和主题；写入要进后台
+const THEME_WHITELIST = ['night', 'paper', 'ink'];
+app.get('/api/appearance', async (req, res) => {
+  res.json(store.appearanceOf(await store.getSettings()));
+});
+app.post('/api/appearance', requireAuth, async (req, res) => {
+  const { siteName, theme, wallpaper } = req.body || {};
+  const patch = {};
+  if (siteName !== undefined) {
+    const name = String(siteName).trim().slice(0, 12);
+    if (!name) return res.status(400).json({ error: '站名不能为空' });
+    patch.siteName = name;
+  }
+  if (theme !== undefined) {
+    if (!THEME_WHITELIST.includes(theme)) return res.status(400).json({ error: '未知主题' });
+    patch.theme = theme;
+  }
+  if (wallpaper !== undefined) {
+    const wp = String(wallpaper);
+    // dataURL 壁纸压缩后限制 3MB，URL 不限；空串表示清除
+    if (wp && !(wp.startsWith('http') || wp.startsWith('data:image/')) ) {
+      return res.status(400).json({ error: '壁纸必须是图片链接或图片文件' });
+    }
+    if (wp.startsWith('data:image/') && wp.length > 4 * 1024 * 1024) {
+      return res.status(400).json({ error: '壁纸图片太大（压缩后仍超 3MB）' });
+    }
+    patch.wallpaper = wp;
+  }
+  const s = await store.getSettings();
+  await store.saveSettings({ ...s, ...patch });
+  res.json(store.appearanceOf({ ...s, ...patch }));
+});
+
 // 设置页路由（前端静态文件由 express.static 兜底 /settings.html）
 app.get('/settings', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'settings.html'));
@@ -101,11 +135,12 @@ app.post('/api/probe', requireAuth, async (req, res) => {
   }
 });
 
-// 添加媒体库（可批量）
+// 添加媒体库（可批量）。路径嵌套规则：
+// 1. 新路径已在某个库里面 → 跳过（父路径已经把它管起来了，不重复收录）
+// 2. 新路径是某些库的父级 → 子库自动收编，统一由父路径管理
 app.post('/api/libraries', requireAuth, async (req, res) => {
-  const items = req.body.items || [];
+  const items = (req.body.items || []).filter(it => it.path);
   for (const it of items) {
-    if (!it.path) continue;
     const normalized = path.normalize(it.path);
     await store.addLibrary({
       id: store.keyOf(normalized),
@@ -114,7 +149,22 @@ app.post('/api/libraries', requireAuth, async (req, res) => {
       addedAt: Date.now(),
     });
   }
-  res.json(await store.getLibraries());
+  // 批内批外统一去嵌套：子路径库收编进父路径库
+  const libs = await store.getLibraries();
+  const { kept, dropped } = store.dedupeLibs(libs);
+  if (dropped.length) await store.setLibraries(kept);
+  const keptSet = new Set(kept.map(l => store.normPath(l.path)));
+  const added = items.filter(it => keptSet.has(store.normPath(it.path)));
+  const skipped = items.filter(it => !keptSet.has(store.normPath(it.path)));
+  // 被「跳过」的路径不要同时报「收编」，避免一条路播报两遍
+  const skipSet = new Set(skipped.map(it => store.normPath(it.path)));
+  const absorbed = dropped.filter(d => !skipSet.has(store.normPath(d.path)));
+  res.json({
+    list: kept,
+    added: added.map(it => it.path),
+    skipped: skipped.map(it => it.path),
+    absorbed: absorbed,
+  });
 });
 
 app.delete('/api/libraries/:id', requireAuth, async (req, res) => {

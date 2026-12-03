@@ -138,19 +138,108 @@ $('btnConfirmAdd').onclick = async () => {
   const dir = $('btnConfirmAdd').dataset.dir;
   if (!picked.length) picked.push({ path: dir, name: dir });
   try {
-    await api('/api/libraries', {
+    const j = await api('/api/libraries', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items: picked }),
     });
     $('probeResult').innerHTML = '';
     $('btnConfirmAdd').hidden = true;
     $('pathInput').value = '';
-    toast(`已添加 ${picked.length} 个媒体库，正在扫描…`);
+    // 按实际情况播报：新增 / 子路径被收编 / 重复跳过
+    const parts = [];
+    if (j.added && j.added.length) parts.push(`已添加 ${j.added.length} 个媒体库`);
+    if (j.absorbed && j.absorbed.length) parts.push(`已收编到父路径：${j.absorbed.map(d => d.path).join('、')}`);
+    if (j.skipped && j.skipped.length) parts.push(`重复跳过：${j.skipped.join('、')}`);
+    toast(parts.join('；') || '没有新增媒体库');
     await renderLibs();
-    await api('/api/refresh', { method: 'POST' });
-    toast('扫描完成，回首页就能看到新内容');
+    if ((j.added && j.added.length) || (j.absorbed && j.absorbed.length)) {
+      await api('/api/refresh', { method: 'POST' });
+      toast('扫描完成，回首页就能看到新内容');
+    }
   } catch (e) { if (e.message !== '未登录') toast('添加失败：' + e.message); }
 };
+
+// ---------- 外观：站名 / 主题 / 壁纸 ----------
+let curTheme = 'night';
+async function loadAppearance() {
+  try {
+    const a = await fetch('/api/appearance').then(r => r.json());
+    $('siteNameInput').value = a.siteName || '';
+    $('wpUrl').value = /^http/.test(a.wallpaper || '') ? a.wallpaper : '';
+    curTheme = a.theme || 'night';
+    markTheme(curTheme);
+  } catch (e) { /* 读取失败保持默认 */ }
+}
+function markTheme(t) {
+  curTheme = t;
+  document.querySelectorAll('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.theme === t));
+}
+async function postAppearance(patch, okMsg) {
+  try {
+    const a = await api('/api/appearance', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    NRAppearance.save({ theme: a.theme, wallpaper: a.wallpaper, siteName: a.siteName });
+    NRAppearance.paint(a);
+    if (okMsg) toast(okMsg);
+    return a;
+  } catch (e) { if (e.message !== '未登录') toast('保存失败：' + e.message); }
+}
+$('btnSaveName').onclick = async () => {
+  const name = $('siteNameInput').value.trim();
+  if (!name) return toast('站名不能为空');
+  await postAppearance({ siteName: name }, '站名已改好，全站生效');
+};
+$('themeOpts').addEventListener('click', e => {
+  const btn = e.target.closest('.theme-opt');
+  if (!btn) return;
+  markTheme(btn.dataset.theme);
+  // 点了立刻预览，同时直接保存（主题是即点即用，不用额外按保存）
+  postAppearance({ theme: btn.dataset.theme }, '主题已切换：' + btn.textContent.trim());
+});
+$('btnWpUrl').onclick = () => {
+  const url = $('wpUrl').value.trim();
+  if (!url) return toast('先粘贴图片链接');
+  if (!/^https?:\/\//.test(url)) return toast('链接要以 http(s):// 开头');
+  postAppearance({ wallpaper: url }, '壁纸已更换');
+};
+$('btnWpClear').onclick = () => {
+  $('wpUrl').value = '';
+  postAppearance({ wallpaper: '' }, '壁纸已清除');
+};
+$('btnWpFile').onclick = () => $('wpFile').click();
+$('wpFile').onchange = async () => {
+  const file = $('wpFile').files[0];
+  if (!file) return;
+  if (!/^image\//.test(file.type)) return toast('请选图片文件');
+  try {
+    const dataUrl = await compressImage(file);
+    const a = await postAppearance({ wallpaper: dataUrl }, '壁纸已更换（本地图片已压缩保存）');
+    if (a) $('wpHint').textContent = `已保存：原图 ${(file.size / 1024).toFixed(0)}KB → 压缩后 ${(dataUrl.length / 1024).toFixed(0)}KB`;
+  } catch (e) { toast('处理图片失败：' + e.message); }
+  $('wpFile').value = '';
+};
+// 本地图片压到最长边 1920、JPEG 质量 0.82，一般能压进 1MB 内，settings.json 存得下
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 1920 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const out = canvas.toDataURL('image/jpeg', 0.82);
+      if (out.length > 3 * 1024 * 1024) reject(new Error('图片压缩后仍超过 3MB，换小一点的图'));
+      else resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读不出来')); };
+    img.src = url;
+  });
+}
 
 // ---------- 刷新 / 退出 ----------
 $('btnRefresh').onclick = async () => {
@@ -177,5 +266,6 @@ $('btnLogout').onclick = () => showLogin('');
       }
     } catch (e) {}
     showPanel(false); // isDefault 未知时先不弹横幅，重新登录后会准确显示
+    loadAppearance();
   } catch (e) { /* 停在登录卡 */ }
 })();

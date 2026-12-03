@@ -6,11 +6,12 @@
 <title>设置 · 夜映 NightReel</title>
 <link rel="icon" type="image/svg+xml" href="/img/logo.svg">
 <link rel="stylesheet" href="/css/app.css">
+<script src="/js/appearance.js"></script>
 </head>
 <body class="settings-page">
 <header class="topbar">
   <div class="brand-wrap">
-    <div class="brand"><img class="brand-logo" src="/img/logo.svg" alt="" aria-hidden="true"><span class="b-first">夜</span><span class="b-last">映</span></div>
+    <div class="brand"><img class="brand-logo" src="/img/logo-line.svg" alt="" aria-hidden="true"><span class="b-first">夜</span><span class="b-last">映</span></div>
   </div>
   <div class="topbar-actions">
     <a class="repo-link" href="/" title="返回首页">← 返回首页</a>
@@ -47,6 +48,35 @@
     </div>
 
     <div class="settings-sec-head">
+      <strong>外观</strong>
+    </div>
+    <p class="hint">站名、颜色主题、壁纸全站生效；顶栏保持深色不变（和夜读一致）。</p>
+    <div class="appear-card">
+      <div class="appear-row">
+        <label>站名</label>
+        <input class="path-input" id="siteNameInput" maxlength="12" placeholder="夜映">
+        <button class="btn btn-sm btn-primary" id="btnSaveName">保存站名</button>
+      </div>
+      <div class="appear-row">
+        <label>颜色主题</label>
+        <div class="theme-opts" id="themeOpts">
+          <button class="theme-opt" data-theme="night">夜<span class="theme-dot" style="background:#0e1420"></span></button>
+          <button class="theme-opt" data-theme="paper">纸<span class="theme-dot" style="background:#f6f7f9"></span></button>
+          <button class="theme-opt" data-theme="ink">墨<span class="theme-dot" style="background:#08090b"></span></button>
+        </div>
+      </div>
+      <div class="appear-row">
+        <label>壁纸</label>
+        <input class="path-input" id="wpUrl" placeholder="粘贴图片链接（http 开头）">
+        <button class="btn btn-sm" id="btnWpUrl">用链接</button>
+        <button class="btn btn-sm" id="btnWpFile">选本地图片</button>
+        <button class="btn btn-sm" id="btnWpClear">清除壁纸</button>
+        <input type="file" id="wpFile" accept="image/*" hidden>
+      </div>
+      <p class="hint" id="wpHint">本地图片会自动压缩到 1920 宽再保存，太糊的大图建议先用链接方式。</p>
+    </div>
+
+    <div class="settings-sec-head">
       <strong>媒体库</strong>
       <div class="settings-actions">
         <button class="btn btn-sm" id="btnRefresh">刷新库</button>
@@ -58,7 +88,7 @@
     <div class="add-section">
       <strong>添加媒体库</strong>
       <input class="path-input" id="pathInput" placeholder="输入路径，例如 /media 或其子文件夹">
-      <p class="hint" id="pathHint">Docker 版只能访问挂载进容器的目录——compose 里把 /vol1/1000/视频 挂到 /media 时，这里填 /media 或其子文件夹。</p>
+      <p class="hint" id="pathHint">Docker 版只能访问挂载进容器的目录——compose 里把 /vol1/1000/视频 挂到 /media 时，这里填 /media 即可。直接添加父路径，里面的子文件夹不用重复勾选，会自动收编。</p>
       <button class="btn btn-primary" id="btnProbe">试扫路径</button>
       <div id="probeResult" style="margin-top:16px"></div>
       <div class="add-foot">

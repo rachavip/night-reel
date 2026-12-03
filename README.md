@@ -1,12 +1,21 @@
 <div align="center">
 
-<img src="public/img/logo.svg" width="120" alt="夜映 NightReel logo">
+<img src="public/img/logo-line.svg" width="140" alt="夜映 NightReel logo">
 
-# 夜映 NightReel
+<h1>夜映 · NightReel</h1>
 
-**本地多媒体管理与私人放映室 —— 音频 / 视频 / 图书 / 图片，NAS 与 PC 双端**
+<p><b>本地多媒体管理与私人放映室 —— 音频 / 视频 / 图书 / 图片，NAS 与 PC 双端。</b></p>
 
-一弯月牙环抱播放键：夜是收藏的时光，映是放映的仪式。
+<p>一弯月牙环抱播放键：夜是收藏的时光，映是放映的仪式。</p>
+
+<p>
+<a href="https://github.com/rachavip/night-reel"><img src="https://img.shields.io/badge/GitHub-rachavip%2Fnight--reel-181717?logo=github&logoColor=white&style=flat-square" alt="GitHub 项目页"></a>
+<a href="version.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Frachavip%2Fnight-reel%2Fmain%2Fversion.json&query=%24.version&label=version&color=E9A23B&style=flat-square" alt="version"></a>
+<a href="https://github.com/rachavip/night-reel/pkgs/container/night-reel"><img src="https://img.shields.io/badge/ghcr.io-rachavip%2Fnight--reel-2496ED?logo=docker&logoColor=white&style=flat-square" alt="ghcr"></a>
+<img src="https://img.shields.io/badge/docker%20compose-v2-2496ED?style=flat-square" alt="compose">
+<img src="https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white&style=flat-square" alt="node">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8A7256?style=flat-square" alt="license"></a>
+</p>
 
 </div>
 
@@ -31,6 +40,10 @@
 | 按类型渲染 | 视频、音频（含无损 FLAC/APE）、图片、PDF/TXT 等文档、网页，都能在左侧打开 |
 | 简介可编辑 | 每部作品的简介扫描时自动生成初稿，可手动编辑保存，重扫不覆盖手动内容 |
 | 封面三级 | 文件夹自带 cover.jpg → 截取首帧 → 手动上传或填图片网址 |
+| 媒体库收编 | 只添加父路径即可，子文件夹自动收编统一管理——设置列表干净，首页层级不乱 |
+| 设置后台 | 独立 `/settings` 页 + 密码门禁（默认 admin123，可改），集中管理媒体库与外观 |
+| 外观定制 | 默认深色「夜」主题，另有「纸」「墨」两套配色可选；壁纸自由换（图片链接或本地图片自动压缩）；站名随便改 |
+| 构建期混淆 | Docker 镜像内的 server 与前端脚本在构建时自动混淆，仓库里保存的始终是可读源码 |
 | 版本徽章 | 顶栏显示当前版本，一键对比 GitHub 检查更新 |
 | 内置演示库 | 全新部署自动挂载使用指南、示例音频、示例图片，开箱即用 |
 
@@ -47,12 +60,12 @@ curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/rachavip/nigh
 ```
 下载 compose 编排文件。
 
-编辑 `docker-compose.yml`，把媒体目录挂载改成你 NAS 上的实际目录（容器内固定挂到 `/media`）：
+编辑 `docker-compose.yml`，把媒体目录挂载改成你 NAS 上的实际目录（**冒号前面换成自己的影音目录**，冒号后面的 `/media` 是容器内固定挂载点，别动）：
 
 ```yaml
 volumes:
   - ./data:/app/data
-  - /vol1/1000/视频:/media   # ← 改成你的影音目录
+  - /vol1/1000/视频:/media   # ← 冒号前面换成你的影音目录
 ```
 
 ```bash
@@ -67,18 +80,21 @@ curl http://localhost:8422/api/version
 
 浏览器打开 `http://<NAS局域网IP>:8422` 即可使用。
 
-> **路径说明**：Docker 版只能访问挂载进容器的目录。NAS 原生路径（如 `/vol1/1000/视频`）挂载到 `/media` 后，添加媒体库时填 `/media` 或其子文件夹。输入 `/` 点试扫可查看容器内实际可用的目录。
+> **路径说明**：Docker 版只能访问挂载进容器的目录。NAS 原生路径（如 `/vol1/1000/视频`）挂载到 `/media` 后，网页里添加媒体库直接填 `/media` 就够了——子文件夹不用重复添加，会自动收编到父路径名下。输入 `/` 点试扫可查看容器内实际可用的目录。
 
 ## 使用指南
 
-1. **添加媒体库**：顶栏「添加媒体库」→ 输入路径 → 试扫一层 → 勾选要收录的文件夹 → 批量添加
-2. **浏览作品**：主页每个文件夹一张卡片，按类型角标区分视频 / 音频 / 图书 / 混合
-3. **播放与笔记**：点卡片进入播放页，右侧选集，左侧内容下方记笔记；笔记自动带当前播放时间点，点击时间戳跳回对应位置
+1. **添加媒体库**：顶栏「添加媒体库」→ 输入挂载路径（如 `/media`）→ 试扫一层 → 勾选要收录的文件夹 → 批量添加。直接加父路径即可，子文件夹自动收编
+2. **浏览作品**：主页每个文件夹一张卡片，按类型角标区分视频 / 音频 / 图书 / 混合；点开作品后按层级逐级进入（一级条目 → 里面的内容再展开二级，以此类推）
+3. **播放与笔记**：播放页右侧选集，左侧内容下方记笔记；笔记自动带当前播放时间点，点击时间戳跳回对应位置
 4. **编辑简介**：播放页标题下方的简介区域可直接编辑保存
+5. **后台设置**：浏览器打开 `http://<NAS局域网IP>:8422/settings`，默认密码 `admin123`（登录后可在页内修改）——里面管理媒体库和外观（站名 / 主题 / 壁纸）
 
 ## 技术栈
 
-Node.js + Express + 原生前端（无框架、无构建步骤），SQLite 式轻量 JSON 存储。镜像基于 `node:22-alpine`，压缩后约 80MB。
+Node.js + Express + 原生前端（无框架、无构建步骤），轻量 JSON 存储。镜像基于 `node:22-alpine`，压缩后约 80MB。
+
+> **关于代码保护**：本项目公开仓库中的源码保持可读；Docker 镜像构建时，`server/` 与 `public/js/` 会被 [javascript-obfuscator](https://github.com/javascript-obfuscator/javascript-obfuscator) 就地混淆后再交付，混淆器本身不会残留在镜像里。
 
 ## 本地开发
 
@@ -86,7 +102,7 @@ Node.js + Express + 原生前端（无框架、无构建步骤），SQLite 式�
 npm install
 npm start
 ```
-默认监听 `8422` 端口，浏览器打开 `http://localhost:8422`。
+默认监听 `8422` 端口，浏览器打开 `http://localhost:8422`，后台在 `http://localhost:8422/settings`。
 
 ## 版本
 
