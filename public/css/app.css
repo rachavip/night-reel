@@ -316,6 +316,8 @@ input, textarea, select { font-family: inherit; }
 .folder-row .meta { color: var(--muted); font-size: 12px; }
 .suggest-add { color: #16a34a; }
 .suggest-skip { color: var(--muted); }
+.folder-row.self { background: rgba(233, 162, 59, .08); }
+.lib-dead { font-style: normal; color: #dc2626; font-size: 12px; }
 
 /* 播放页 */
 .player-layout {

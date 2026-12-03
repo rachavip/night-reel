@@ -85,7 +85,7 @@ async function renderLibs() {
     if (!libs.length) { box.innerHTML = '<p class="lib-empty">还没有媒体库，在下方输入路径开始添加。</p>'; return; }
     box.innerHTML = libs.map(l => `
       <div class="lib-row">
-        <span class="lib-path" title="${esc(l.path)}">${esc(l.path)}${l.name && l.name !== l.path ? ` <em class="lib-alias">（${esc(l.name)}）</em>` : ''}</span>
+        <span class="lib-path" title="${esc(l.path)}">${esc(l.path)}${l.name && l.name !== l.path ? ` <em class="lib-alias">（${esc(l.name)}）</em>` : ''}${l.alive === false ? ' <em class="lib-dead">路径无效</em>' : ''}</span>
         <button class="lib-del" data-id="${esc(l.id)}">移除</button>
       </div>`).join('');
   } catch (e) {
@@ -115,10 +115,22 @@ $('btnProbe').onclick = async () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dir }),
     });
+    const effectiveDir = r.dir || dir;
     $('btnConfirmAdd').hidden = false;
-    $('btnConfirmAdd').dataset.dir = dir;
-    $('probeResult').innerHTML = r.folders.length ? `
-      <p class="hint">找到 ${r.folders.length} 个子文件夹，勾选要收录的：</p>
+    $('btnConfirmAdd').dataset.dir = effectiveDir;
+    // Docker 环境填了宿主机路径时，后端已按挂载表自动换算，这里说明一句
+    const transNote = r.translatedFrom
+      ? `<p class="hint" style="color:#e9a23b">容器里看不到 ${esc(r.translatedFrom)}，已按挂载表自动换成 ${esc(effectiveDir)}。以后直接填这个就行。</p>`
+      : '';
+    $('probeResult').innerHTML = transNote + `
+      <div class="folder-list">
+        <div class="folder-row self">
+          <input type="checkbox" class="pick-self" id="pickSelf" checked>
+          <label for="pickSelf"><b>把此路径本身添加为媒体库（推荐）</b></label>
+          <span class="meta suggest-add">子文件夹自动收编，不用逐个勾</span>
+        </div>
+      </div>` + (r.folders.length ? `
+      <p class="hint">也可以单独勾选里面的子文件夹：</p>
       <div class="folder-list">
         ${r.folders.map(f => `
           <div class="folder-row ${f.systemLike ? 'system' : ''}">
@@ -127,15 +139,20 @@ $('btnProbe').onclick = async () => {
             <span class="meta">${f.mediaCount} 个媒体文件 · ${f.childDirs} 个子文件夹</span>
             <span class="meta ${f.suggestion === 'add' ? 'suggest-add' : 'suggest-skip'}">${f.suggestion === 'add' ? '建议添加' : '建议跳过'}</span>
           </div>`).join('')}
-      </div>` : '<p class="hint">该路径下没有子文件夹。可直接添加此路径本身。</p>';
+      </div>` : '<p class="hint">该路径下没有子文件夹。</p>');
   } catch (e) {
     if (e.message !== '未登录') $('probeResult').innerHTML = `<p class="hint" style="color:#dc2626">试扫失败：${esc(e.message)}</p>`;
   }
 };
 
 $('btnConfirmAdd').onclick = async () => {
-  const picked = [...document.querySelectorAll('.pick:checked')].map(el => ({ path: el.dataset.path, name: el.dataset.name }));
   const dir = $('btnConfirmAdd').dataset.dir;
+  const picked = [];
+  // 「此路径本身」勾选时排最前，子路径重复勾选会被服务端自动收编
+  if (document.querySelector('.pick-self') && $('pickSelf').checked) {
+    picked.push({ path: dir, name: dir });
+  }
+  picked.push(...[...document.querySelectorAll('.pick:checked')].map(el => ({ path: el.dataset.path, name: el.dataset.name })));
   if (!picked.length) picked.push({ path: dir, name: dir });
   try {
     const j = await api('/api/libraries', {

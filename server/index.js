@@ -108,20 +108,58 @@ app.get('/settings', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'settings.html'));
 });
 
-// 媒体库列表（涉及磁盘路径，进后台才看）
+// 媒体库列表（涉及磁盘路径，进后台才看）。alive 标记路径在当前环境是否真实存在
 app.get('/api/libraries', requireAuth, async (req, res) => {
-  res.json(await store.getLibraries());
+  const libs = await store.getLibraries();
+  res.json(libs.map(l => ({ ...l, alive: fs.existsSync(l.path) })));
 });
+
+// Docker 挂载映射：/proc/mounts 里记录着每个 bind mount 的宿主机源路径和容器内挂载点
+// （如「/vol1/1000/视频 /media ...」）。用户填宿主机原生路径时，自动翻译成容器内路径。
+function hostToContainer(dir) {
+  if (detectEnv() !== 'docker') return null;
+  let raw;
+  try { raw = fs.readFileSync('/proc/mounts', 'utf8'); } catch (e) { return null; }
+  const want = path.resolve(String(dir));
+  const mounts = raw.split('\n').map(line => line.split(' ').filter(Boolean))
+    .filter(f => f.length >= 2)
+    .map(f => ({ src: f[0].replace(/\\040/g, ' '), dst: f[1].replace(/\\040/g, ' ') }))
+    .sort((a, b) => a.src.length - b.src.length); // 短源路径优先（最外层挂载）
+  // 完全匹配：填的就是某个挂载的宿主机源路径
+  for (const m of mounts) {
+    try { if (path.resolve(m.src) === want) return m.dst; } catch (e) {}
+  }
+  // 前缀匹配：填的是宿主机挂载目录的子路径
+  for (const m of mounts) {
+    try {
+      const s = path.resolve(m.src);
+      if (want.startsWith(s + path.sep)) {
+        const cand = path.join(m.dst, want.slice(s.length));
+        if (fs.existsSync(cand)) return cand;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
 
 // 试扫一层：添加路径预览
 app.post('/api/probe', requireAuth, async (req, res) => {
   let { dir } = req.body || {};
   if (!dir) return res.status(400).json({ error: 'dir required' });
   dir = path.normalize(dir);
+  let translatedFrom = null;
+  if (!fs.existsSync(dir)) {
+    // 容器里看不到这个路径：八成填的是宿主机原生路径，试着按挂载表自动翻译
+    const mapped = hostToContainer(dir);
+    if (mapped) {
+      translatedFrom = dir;
+      dir = mapped;
+    }
+  }
   if (!fs.existsSync(dir)) {
     const env = detectEnv();
     const msg = env === 'docker'
-      ? '容器内不存在此路径。NAS 原生路径（如 /vol1/1000/视频）必须先在 compose 里挂载才能访问，挂载后填挂载路径（如 /media）。可以输入 / 点试扫，查看容器里实际有哪些目录。'
+      ? '容器内不存在此路径，也不是 compose 挂载进来的目录。compose 里把宿主机目录挂到 /media 后，这里直接填 /media 即可；填宿主机原生路径（如 /vol1/1000/视频）会自动换算。可以输入 / 点试扫，查看容器里实际有哪些目录。'
       : env === 'windows'
         ? '路径不存在，请检查盘符和拼写（如 G:\\BaiduNetdiskDownload 或 \\\\flyos\\Media）。'
         : '路径不存在，请检查拼写。';
@@ -129,6 +167,7 @@ app.post('/api/probe', requireAuth, async (req, res) => {
   }
   try {
     const result = await scan.probe(dir);
+    if (translatedFrom) result.translatedFrom = translatedFrom;
     res.json(result);
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
@@ -141,7 +180,13 @@ app.post('/api/probe', requireAuth, async (req, res) => {
 app.post('/api/libraries', requireAuth, async (req, res) => {
   const items = (req.body.items || []).filter(it => it.path);
   for (const it of items) {
-    const normalized = path.normalize(it.path);
+    let rawPath = it.path;
+    // 容器里看不到的路径（宿主机原生路径）按挂载表自动翻译，避免存进死路径
+    if (!fs.existsSync(rawPath)) {
+      const mapped = hostToContainer(rawPath);
+      if (mapped) rawPath = mapped;
+    }
+    const normalized = path.normalize(rawPath);
     await store.addLibrary({
       id: store.keyOf(normalized),
       path: normalized,
