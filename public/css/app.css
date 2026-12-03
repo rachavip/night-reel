@@ -189,6 +189,29 @@ input, textarea, select { font-family: inherit; }
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
 }
 .lib-row .lib-path { flex: 1; font-size: 13px; word-break: break-all; }
+.lib-row .lib-alias { font-style: normal; color: var(--muted); font-size: 12px; }
+
+/* 设置后台页（/settings） */
+.settings-page .settings-container { max-width: 720px; }
+.login-card, .change-card {
+  margin: 48px auto; max-width: 420px; padding: 28px;
+  background: var(--surface, #fff); border: 1px solid var(--line, #e5e7eb);
+  border-radius: 12px; display: flex; flex-direction: column; gap: 12px;
+}
+.login-card h2 { margin: 0; }
+.change-card { margin: 0 0 20px; }
+.change-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.auth-banner {
+  margin-bottom: 20px; padding: 10px 14px; border-radius: 8px;
+  background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; font-size: 13px;
+}
+.auth-banner .btn { margin-left: 8px; }
+.add-section {
+  margin-top: 28px; padding: 20px;
+  background: var(--surface, #fff); border: 1px solid var(--line, #e5e7eb); border-radius: 12px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.add-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
 .lib-row .lib-del {
   border: 1px solid var(--border); background: transparent; color: var(--muted);
   border-radius: 4px; padding: 3px 10px; font-size: 12px;

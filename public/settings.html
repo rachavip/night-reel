@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 · 夜映 NightReel</title>
+<link rel="icon" type="image/svg+xml" href="/img/logo.svg">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="settings-page">
+<header class="topbar">
+  <div class="brand-wrap">
+    <div class="brand"><img class="brand-logo" src="/img/logo.svg" alt="" aria-hidden="true"><span class="b-first">夜</span><span class="b-last">映</span></div>
+  </div>
+  <div class="topbar-actions">
+    <a class="repo-link" href="/" title="返回首页">← 返回首页</a>
+  </div>
+</header>
+
+<main class="container settings-container">
+  <!-- 登录门禁 -->
+  <div class="login-card" id="loginCard">
+    <h2>设置后台</h2>
+    <p class="hint">管理媒体库需要密码。默认密码 <code>admin123</code>，进入后可在页内修改。</p>
+    <input type="password" class="path-input" id="pwdInput" placeholder="输入管理密码" autocomplete="current-password">
+    <button class="btn btn-primary" id="btnLogin">进入设置</button>
+    <p class="hint" id="loginMsg" style="color:#dc2626"></p>
+  </div>
+
+  <!-- 管理面板 -->
+  <div id="panel" hidden>
+    <div class="auth-banner" id="authBanner" hidden>
+      ⚠️ 当前还在用默认密码 <code>admin123</code>，局域网里谁都能进后台改媒体库，建议改成自己的。
+      <button class="btn btn-sm" id="btnShowChange">修改密码</button>
+    </div>
+
+    <div class="change-card" id="changeCard" hidden>
+      <strong>修改后台密码</strong>
+      <input type="password" class="path-input" id="oldPwd" placeholder="原密码">
+      <input type="password" class="path-input" id="newPwd" placeholder="新密码（至少 6 位）">
+      <input type="password" class="path-input" id="newPwd2" placeholder="再输一遍新密码">
+      <div class="change-actions">
+        <button class="btn" id="btnCancelChange">取消</button>
+        <button class="btn btn-primary" id="btnChange">保存新密码</button>
+      </div>
+      <p class="hint" id="changeMsg"></p>
+    </div>
+
+    <div class="settings-sec-head">
+      <strong>媒体库</strong>
+      <div class="settings-actions">
+        <button class="btn btn-sm" id="btnRefresh">刷新库</button>
+      </div>
+    </div>
+    <p class="hint">管理资源的添加与删除：每次输入一个路径试扫、勾选后添加；重复操作可加多个路径。移除只删库记录，不碰磁盘文件。</p>
+    <div class="lib-list" id="libList"></div>
+
+    <div class="add-section">
+      <strong>添加媒体库</strong>
+      <input class="path-input" id="pathInput" placeholder="输入路径，例如 /media 或其子文件夹">
+      <p class="hint" id="pathHint">Docker 版只能访问挂载进容器的目录——compose 里把 /vol1/1000/视频 挂到 /media 时，这里填 /media 或其子文件夹。</p>
+      <button class="btn btn-primary" id="btnProbe">试扫路径</button>
+      <div id="probeResult" style="margin-top:16px"></div>
+      <div class="add-foot">
+        <button class="btn" id="btnLogout">退出登录</button>
+        <button class="btn btn-primary" id="btnConfirmAdd" hidden>添加选中</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="/js/settings.js"></script>
+</body>
+</html>

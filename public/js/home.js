@@ -75,44 +75,6 @@ $('sortBtn').addEventListener('click', () => {
   render();
 });
 
-// 弹窗
-function openModal(id) { $(id).hidden = false; }
-function closeModal(id) { $(id).hidden = true; }
-document.addEventListener('click', e => {
-  const el = e.target.closest('[data-close]');
-  if (el) closeModal(el.dataset.close);
-});
-$('btnSettings').onclick = async () => { await renderLibs(); openModal('settingsModal'); };
-$('emptyAdd').onclick = () => openModal('addModal');
-$('btnRefresh').onclick = () => loadWorks(true);
-
-// ---------- 设置：媒体库列表 ----------
-async function renderLibs() {
-  const box = $('libList');
-  try {
-    const libs = await api('/api/libraries');
-    if (!libs.length) { box.innerHTML = '<p class="lib-empty">还没有媒体库，点右上「添加媒体库」开始。</p>'; return; }
-    box.innerHTML = libs.map(l => `
-      <div class="lib-row">
-        <span class="lib-path" title="${esc(l.path)}">${esc(l.name || l.path)}</span>
-        <button class="lib-del" data-id="${esc(l.id)}">移除</button>
-      </div>`).join('');
-  } catch (e) {
-    box.innerHTML = '<p class="lib-empty">读取失败：' + esc(e.message) + '</p>';
-  }
-}
-$('libList').addEventListener('click', async e => {
-  const btn = e.target.closest('.lib-del');
-  if (!btn) return;
-  if (!confirm('移除这个媒体库路径？首页对应作品会在刷新库后消失（磁盘文件不受影响）。')) return;
-  try {
-    await api('/api/libraries/' + encodeURIComponent(btn.dataset.id), { method: 'DELETE' });
-    toast('已移除，正在刷新库…');
-    await renderLibs();
-    await loadWorks(true);
-  } catch (err) { toast('移除失败：' + err.message); }
-});
-
 // ---------- 版本徽章 + 浮层（照夜读那套） ----------
 (function initVersion() {
   const badge = $('version-badge');
@@ -200,16 +162,6 @@ $('libList').addEventListener('click', async e => {
 
   api('/api/version').then(v => {
     render(v);
-    // 按运行环境切换添加路径的提示文案
-    const hint = $('pathHint');
-    if (hint) {
-      if (v.env === 'windows') {
-        hint.textContent = '支持本地盘（G:\\BaiduNetdiskDownload）、UNC 网络路径（\\flyos）和映射盘（Z:\\）。输入后先试扫一层，再勾选要收录的文件夹。';
-      } else if (v.env === 'linux') {
-        hint.textContent = '输入 NAS 上的原生路径，例如 /vol1/1000/Media。输入后先试扫一层，再勾选要收录的文件夹。';
-      }
-      // docker 环境保持 HTML 里的默认文案（容器内挂载路径）
-    }
     const c = cachedCheck();
     if (c) markBadge(c);
     else api('/api/version/check').then(d => {
@@ -218,51 +170,5 @@ $('libList').addEventListener('click', async e => {
     }).catch(() => {});
   }).catch(() => render({ version: '0.0', date: '', notes: [], highlights: [] }));
 })();
-
-// 试扫
-$('btnProbe').onclick = async () => {
-  const dir = $('pathInput').value.trim();
-  if (!dir) return toast('请输入路径');
-  $('probeResult').innerHTML = '<p class="hint">正在试扫…</p>';
-  try {
-    const r = await api('/api/probe', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dir }),
-    });
-    $('btnConfirmAdd').hidden = false;
-    $('btnConfirmAdd').dataset.dir = dir;
-    $('probeResult').innerHTML = r.folders.length ? `
-      <p class="hint">找到 ${r.folders.length} 个子文件夹，勾选要收录的：</p>
-      <div class="folder-list">
-        ${r.folders.map((f, i) => `
-          <div class="folder-row ${f.systemLike ? 'system' : ''}">
-            <input type="checkbox" class="pick" data-path="${esc(f.path)}" data-name="${esc(f.name)}" ${f.suggestion === 'add' && !f.systemLike ? 'checked' : ''}>
-            <label>${esc(f.name)}</label>
-            <span class="meta">${f.mediaCount} 个媒体文件 · ${f.childDirs} 个子文件夹</span>
-            <span class="meta ${f.suggestion === 'add' ? 'suggest-add' : 'suggest-skip'}">${f.suggestion === 'add' ? '建议添加' : '建议跳过'}</span>
-          </div>`).join('')}
-      </div>` : '<p class="hint">该路径下没有子文件夹。可直接添加此路径本身。</p>';
-  } catch (e) {
-    $('probeResult').innerHTML = `<p class="hint" style="color:#dc2626">试扫失败：${esc(e.message)}</p>`;
-  }
-};
-
-$('btnConfirmAdd').onclick = async () => {
-  const picked = [...document.querySelectorAll('.pick:checked')].map(el => ({ path: el.dataset.path, name: el.dataset.name }));
-  const dir = $('btnConfirmAdd').dataset.dir;
-  if (!picked.length) picked.push({ path: dir, name: dir });
-  try {
-    await api('/api/libraries', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: picked }),
-    });
-    closeModal('addModal');
-    $('probeResult').innerHTML = '';
-    $('btnConfirmAdd').hidden = true;
-    toast(`已添加 ${picked.length} 个媒体库，正在扫描…`);
-    await renderLibs();
-    await loadWorks(true);
-  } catch (e) { toast('添加失败：' + e.message); }
-};
 
 loadWorks();

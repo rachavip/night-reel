@@ -24,7 +24,6 @@
   </div>
   <div class="topbar-actions">
     <input class="search-box" id="search" placeholder="搜索标题…">
-    <button id="btnSettings">设置</button>
     <a class="repo-link" href="https://github.com/rachavip/night-reel" target="_blank" rel="noopener noreferrer" title="项目主页（GitHub）" aria-label="打开项目主页（GitHub）">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.73.5.5 5.73.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5z"/></svg>
       <span>GitHub</span>
@@ -48,43 +47,10 @@
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" hidden>
     <h2>媒体库还是空的</h2>
-    <p>点「添加媒体库」输入路径，勾选要收录的文件夹。可多次操作添加多个路径。</p>
-    <button class="btn btn-primary" id="emptyAdd">添加媒体库</button>
+    <p>到设置后台添加媒体库路径（需要管理密码，默认 admin123）。</p>
+    <a class="btn btn-primary" href="/settings">去设置后台</a>
   </div>
 </main>
-
-<div class="modal-mask" id="settingsModal" hidden>
-  <div class="modal">
-    <div class="modal-head"><h3>设置</h3><button class="close-x" data-close="settingsModal">×</button></div>
-    <div class="modal-body">
-      <div class="settings-sec-head">
-        <strong>媒体库</strong>
-        <div class="settings-actions">
-          <button class="btn btn-sm" id="btnRefresh">刷新库</button>
-          <button class="btn btn-sm btn-primary" id="btnAdd">添加媒体库</button>
-        </div>
-      </div>
-      <p class="hint">可添加多个路径：每次输入一个路径，试扫勾选后添加；重复操作即可再加。</p>
-      <div class="lib-list" id="libList"></div>
-    </div>
-  </div>
-</div>
-
-<div class="modal-mask" id="addModal" hidden>
-  <div class="modal">
-    <div class="modal-head"><h3>添加媒体库</h3><button class="close-x" data-close="addModal">×</button></div>
-    <div class="modal-body">
-      <input class="path-input" id="pathInput" placeholder="输入路径，例如 G:\BaiduNetdiskDownload 或 \\flyos\Media">
-      <p class="hint" id="pathHint">飞牛 NAS 的目录形如 /vol1/1000/视频，但 Docker 版只能访问挂载进容器的目录——compose 里把 /vol1/1000/视频 挂到 /media 时，这里填 /media 或其子文件夹。</p>
-      <button class="btn btn-primary" id="btnProbe">试扫路径</button>
-      <div id="probeResult" style="margin-top:16px"></div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn" data-close="addModal">取消</button>
-      <button class="btn btn-primary" id="btnConfirmAdd" hidden>添加选中</button>
-    </div>
-  </div>
-</div>
 
 <div class="toast" id="toast"></div>
 <script src="/js/home.js"></script>

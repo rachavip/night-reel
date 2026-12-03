@@ -12,6 +12,8 @@ const COVER_DIR = path.join(DATA, 'covers');
 const UP_DIR = path.join(DATA, 'uploads');
 const LIB_FILE = path.join(DATA, 'libraries.json');
 const META_FILE = path.join(DATA, 'meta.json');
+const SETTINGS_FILE = path.join(DATA, 'settings.json');
+const DEFAULT_ADMIN_PASSWORD = 'admin123';
 
 // 作品标识：路径的哈希，稳定且不含非法字符
 function keyOf(str) {
@@ -51,6 +53,15 @@ async function writeJson(file, obj) {
 // 媒体库
 async function getLibraries() { return readJson(LIB_FILE, []); }
 async function setLibraries(list) { return writeJson(LIB_FILE, list); }
+
+// 设置（后台密码等）。密码没改过就永远是默认值——提示用户改但不强制
+async function getSettings() {
+  const s = await readJson(SETTINGS_FILE, null);
+  if (s && s.adminPassword) return s;
+  return { adminPassword: DEFAULT_ADMIN_PASSWORD };
+}
+async function saveSettings(s) { return writeJson(SETTINGS_FILE, s); }
+
 async function addLibrary(item) {
   const list = await getLibraries();
   if (list.some(x => x.path === item.path)) return list;
@@ -85,6 +96,7 @@ module.exports = {
   ROOT, DATA, DEMO_DIR, NOTE_DIR, COVER_DIR, UP_DIR,
   keyOf, init, readJson, writeJson,
   getLibraries, setLibraries, addLibrary, removeLibrary,
+  getSettings, saveSettings,
   getMeta, getWorkMeta, patchWorkMeta,
   getNotes, saveNotes,
 };

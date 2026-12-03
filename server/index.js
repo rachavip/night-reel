@@ -29,13 +29,58 @@ app.get('/api/version/check', async (req, res) => {
   res.json(await versionStore.checkRemote());
 });
 
-// 媒体库列表
-app.get('/api/libraries', async (req, res) => {
+// ---------- 设置后台登录（/settings 页用） ----------
+const crypto = require('crypto');
+const authTokens = new Set(); // 内存态会话令牌，重启即失效，重新登录即可
+function requireAuth(req, res, next) {
+  const t = req.headers['x-auth-token'];
+  if (t && authTokens.has(t)) return next();
+  res.status(401).json({ error: '未登录或登录已过期，请重新登录' });
+}
+
+app.post('/api/auth/login', async (req, res) => {
+  const { password } = req.body || {};
+  const s = await store.getSettings();
+  const a = Buffer.from(String(password || ''));
+  const b = Buffer.from(String(s.adminPassword));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: '密码不对，再试试' });
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  authTokens.add(token);
+  res.json({ token, isDefault: s.adminPassword === 'admin123' });
+});
+
+// 修改后台密码：要验原密码；新密码至少 6 位。不改就一直用默认的
+app.post('/api/auth/change', requireAuth, async (req, res) => {
+  const { oldPassword, newPassword } = req.body || {};
+  const s = await store.getSettings();
+  const a = Buffer.from(String(oldPassword || ''));
+  const b = Buffer.from(String(s.adminPassword));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: '原密码不对' });
+  }
+  if (!newPassword || String(newPassword).length < 6) {
+    return res.status(400).json({ error: '新密码至少 6 位' });
+  }
+  await store.saveSettings({ ...s, adminPassword: String(newPassword) });
+  res.json({ ok: true, isDefault: String(newPassword) === 'admin123' });
+});
+
+app.get('/api/auth/check', requireAuth, (req, res) => res.json({ ok: true }));
+
+// 设置页路由（前端静态文件由 express.static 兜底 /settings.html）
+app.get('/settings', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'settings.html'));
+});
+
+// 媒体库列表（涉及磁盘路径，进后台才看）
+app.get('/api/libraries', requireAuth, async (req, res) => {
   res.json(await store.getLibraries());
 });
 
 // 试扫一层：添加路径预览
-app.post('/api/probe', async (req, res) => {
+app.post('/api/probe', requireAuth, async (req, res) => {
   let { dir } = req.body || {};
   if (!dir) return res.status(400).json({ error: 'dir required' });
   dir = path.normalize(dir);
@@ -57,7 +102,7 @@ app.post('/api/probe', async (req, res) => {
 });
 
 // 添加媒体库（可批量）
-app.post('/api/libraries', async (req, res) => {
+app.post('/api/libraries', requireAuth, async (req, res) => {
   const items = req.body.items || [];
   for (const it of items) {
     if (!it.path) continue;
@@ -72,7 +117,7 @@ app.post('/api/libraries', async (req, res) => {
   res.json(await store.getLibraries());
 });
 
-app.delete('/api/libraries/:id', async (req, res) => {
+app.delete('/api/libraries/:id', requireAuth, async (req, res) => {
   await store.removeLibrary(req.params.id);
   res.json({ ok: true });
 });
