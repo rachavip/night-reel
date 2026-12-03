@@ -116,6 +116,20 @@ app.get('/api/libraries', requireAuth, async (req, res) => {
 
 // Docker 挂载映射：/proc/mounts 里记录着每个 bind mount 的宿主机源路径和容器内挂载点
 // （如「/vol1/1000/视频 /media ...」）。用户填宿主机原生路径时，自动翻译成容器内路径。
+// /proc/mounts 对空格和非 ASCII 字符做 \nnn 八进制转义（空格=\040，「视频」= \350\256\276\351\242\91），
+// 逐字节还原成 UTF-8 原文，否则中文挂载路径永远匹配不上
+function decodeMountField(s) {
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\') {
+      const oct = s.slice(i + 1, i + 4);
+      if (/^\d{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue; }
+    }
+    for (const b of Buffer.from(s[i], 'utf8')) bytes.push(b);
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 function hostToContainer(dir) {
   if (detectEnv() !== 'docker') return null;
   let raw;
@@ -123,7 +137,7 @@ function hostToContainer(dir) {
   const want = path.resolve(String(dir));
   const mounts = raw.split('\n').map(line => line.split(' ').filter(Boolean))
     .filter(f => f.length >= 2)
-    .map(f => ({ src: f[0].replace(/\\040/g, ' '), dst: f[1].replace(/\\040/g, ' ') }))
+    .map(f => ({ src: decodeMountField(f[0]), dst: decodeMountField(f[1]) }))
     .sort((a, b) => a.src.length - b.src.length); // 短源路径优先（最外层挂载）
   // 完全匹配：填的就是某个挂载的宿主机源路径
   for (const m of mounts) {
@@ -179,18 +193,33 @@ app.post('/api/probe', requireAuth, async (req, res) => {
 // 2. 新路径是某些库的父级 → 子库自动收编，统一由父路径管理
 app.post('/api/libraries', requireAuth, async (req, res) => {
   const items = (req.body.items || []).filter(it => it.path);
-  for (const it of items) {
-    let rawPath = it.path;
-    // 容器里看不到的路径（宿主机原生路径）按挂载表自动翻译，避免存进死路径
+  const existing = await store.getLibraries();
+  // 先解析每条输入：容器里看不到的路径（宿主机原生路径）按挂载表翻译，
+  // 并记下用户填的原始路径（displayPath）——界面优先显示它，用户填什么就显示什么
+  const eff = items.map(it => {
+    let rawPath = it.path, displayPath = null;
     if (!fs.existsSync(rawPath)) {
       const mapped = hostToContainer(rawPath);
-      if (mapped) rawPath = mapped;
+      if (mapped) { displayPath = path.normalize(rawPath); rawPath = mapped; }
     }
     const normalized = path.normalize(rawPath);
+    const shown = displayPath || normalized;
+    return {
+      eff: normalized,
+      display: shown,
+      translated: !!displayPath,
+      // 已有相同路径（含翻译后指向同一目录的）→ 明确报「已有相同路径」，不静默吞掉
+      dup: existing.some(l => store.normPath(l.path) === store.normPath(normalized)
+        || (l.displayPath && store.normPath(l.displayPath) === store.normPath(shown))),
+    };
+  });
+  for (const e of eff) {
+    if (e.dup) continue;
     await store.addLibrary({
-      id: store.keyOf(normalized),
-      path: normalized,
-      name: it.name || path.basename(normalized),
+      id: store.keyOf(e.eff),
+      path: e.eff,
+      name: path.basename(e.display),
+      displayPath: e.translated ? e.display : null,
       addedAt: Date.now(),
     });
   }
@@ -199,17 +228,18 @@ app.post('/api/libraries', requireAuth, async (req, res) => {
   const { kept, dropped } = store.dedupeLibs(libs);
   if (dropped.length) await store.setLibraries(kept);
   const keptSet = new Set(kept.map(l => store.normPath(l.path)));
-  const added = items.filter(it => keptSet.has(store.normPath(it.path)));
-  const skipped = items.filter(it => !keptSet.has(store.normPath(it.path)));
-  // 被「跳过」的路径不要同时报「收编」，避免一条路播报两遍
-  const skipSet = new Set(skipped.map(it => store.normPath(it.path)));
-  const absorbed = dropped.filter(d => !skipSet.has(store.normPath(d.path)));
-  res.json({
-    list: kept,
-    added: added.map(it => it.path),
-    skipped: skipped.map(it => it.path),
-    absorbed: absorbed,
-  });
+  // 报告里的路径尽量用用户填的原始路径
+  const dispOf = p => {
+    const norm = store.normPath(p);
+    const hit = eff.find(e => store.normPath(e.eff) === norm);
+    if (hit) return hit.display;
+    const lib = kept.find(l => store.normPath(l.path) === norm);
+    return lib ? (lib.displayPath || lib.path) : p;
+  };
+  const added = eff.filter(e => !e.dup && keptSet.has(store.normPath(e.eff))).map(e => e.display);
+  const absorbed = dropped.map(d => ({ path: dispOf(d.path), inside: dispOf(d.inside) }));
+  const duplicates = eff.filter(e => e.dup).map(e => e.display);
+  res.json({ list: kept, added, duplicates, absorbed });
 });
 
 app.delete('/api/libraries/:id', requireAuth, async (req, res) => {

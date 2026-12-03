@@ -56,7 +56,19 @@ async function readJson(file, fallback) {
 async function writeJson(file, obj) {
   const tmp = file + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8');
-  await fsp.rename(tmp, file);
+  // Windows 下目标文件可能被杀毒软件/别的句柄短暂占用，rename 报 EPERM——重试而不是崩进程
+  for (let tries = 0; ; tries++) {
+    try {
+      await fsp.rename(tmp, file);
+      return;
+    } catch (e) {
+      if ((e.code === 'EPERM' || e.code === 'EACCES') && tries < 4) {
+        await new Promise(r => setTimeout(r, 100 * (tries + 1)));
+        continue;
+      }
+      throw e;
+    }
+  }
 }
 
 // 路径归一：resolve 后统一比较（Windows 不分大小写）

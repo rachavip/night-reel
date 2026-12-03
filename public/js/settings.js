@@ -83,11 +83,14 @@ async function renderLibs() {
   try {
     const libs = await api('/api/libraries');
     if (!libs.length) { box.innerHTML = '<p class="lib-empty">还没有媒体库，在下方输入路径开始添加。</p>'; return; }
-    box.innerHTML = libs.map(l => `
+    box.innerHTML = libs.map(l => {
+      const shown = l.displayPath || l.path;
+      const alias = l.displayPath ? ` <em class="lib-alias">（容器内 ${esc(l.path)}）</em>` : (l.name && l.name !== l.path ? ` <em class="lib-alias">（${esc(l.name)}）</em>` : '');
+      return `
       <div class="lib-row">
-        <span class="lib-path" title="${esc(l.path)}">${esc(l.path)}${l.name && l.name !== l.path ? ` <em class="lib-alias">（${esc(l.name)}）</em>` : ''}${l.alive === false ? ' <em class="lib-dead">路径无效</em>' : ''}</span>
+        <span class="lib-path" title="${esc(shown)}">${esc(shown)}${alias}${l.alive === false ? ' <em class="lib-dead">路径无效</em>' : ''}</span>
         <button class="lib-del" data-id="${esc(l.id)}">移除</button>
-      </div>`).join('');
+      </div>`;}).join('');
   } catch (e) {
     if (e.message !== '未登录') box.innerHTML = '<p class="lib-empty">读取失败：' + esc(e.message) + '</p>';
   }
@@ -115,12 +118,12 @@ $('btnProbe').onclick = async () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dir }),
     });
-    const effectiveDir = r.dir || dir;
+    // 「此路径本身」用用户填的原始路径提交：后端换算存储并记住原始路径（列表显示用）
     $('btnConfirmAdd').hidden = false;
-    $('btnConfirmAdd').dataset.dir = effectiveDir;
-    // Docker 环境填了宿主机路径时，后端已按挂载表自动换算，这里说明一句
+    $('btnConfirmAdd').dataset.dir = dir;
+    // Docker 环境填了宿主机路径时，后端已按挂载表自动换算，说明一句
     const transNote = r.translatedFrom
-      ? `<p class="hint" style="color:#e9a23b">容器里看不到 ${esc(r.translatedFrom)}，已按挂载表自动换成 ${esc(effectiveDir)}。以后直接填这个就行。</p>`
+      ? `<p class="hint" style="color:#e9a23b">已自动换算为容器内路径（内部用，列表里显示的还是你填的 ${esc(r.translatedFrom)}）。</p>`
       : '';
     $('probeResult').innerHTML = transNote + `
       <div class="folder-list">
@@ -162,11 +165,11 @@ $('btnConfirmAdd').onclick = async () => {
     $('probeResult').innerHTML = '';
     $('btnConfirmAdd').hidden = true;
     $('pathInput').value = '';
-    // 按实际情况播报：新增 / 子路径被收编 / 重复跳过
+    // 按实际情况播报：新增 / 子路径被收编 / 已有相同路径
     const parts = [];
     if (j.added && j.added.length) parts.push(`已添加 ${j.added.length} 个媒体库`);
     if (j.absorbed && j.absorbed.length) parts.push(`已收编到父路径：${j.absorbed.map(d => d.path).join('、')}`);
-    if (j.skipped && j.skipped.length) parts.push(`重复跳过：${j.skipped.join('、')}`);
+    if (j.duplicates && j.duplicates.length) parts.push(`已有相同路径，未重复添加：${j.duplicates.join('、')}`);
     toast(parts.join('；') || '没有新增媒体库');
     await renderLibs();
     if ((j.added && j.added.length) || (j.absorbed && j.absorbed.length)) {

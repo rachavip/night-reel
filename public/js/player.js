@@ -10,8 +10,8 @@ let noteSort = 'time';
 let player = null;
 let lastPosition = 0;
 
-const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', mixed: '混合', empty: '空' };
-const TYPE_COLOR = { video: '#2563eb', audio: '#16a34a', image: '#db2777', book: '#d97706', web: '#7c3aed', mixed: '#6b7280', empty: '#9ca3af' };
+const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', mixed: '混合', empty: '空', folder: '文件夹' };
+const TYPE_COLOR = { video: '#2563eb', audio: '#16a34a', image: '#db2777', book: '#d97706', web: '#7c3aed', mixed: '#6b7280', empty: '#9ca3af', folder: '#0891b2' };
 
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -71,31 +71,57 @@ $('introSave').onclick = async () => {
 
 function renderEpList(filter = '') {
   const list = entries.map((e, i) => ({ e, i })).filter(({ e }) => !filter || (e.title + e.name).toLowerCase().includes(filter.toLowerCase()));
+  // 编号芯片：空编号隐藏芯片但保留占位对齐（文件夹名前不放程序编的假号）
+  // 位数跟总数走：≤9 个编 1~9，≤99 个编 01~99，≤999 个编 001~999，以此类推
+  const padBy = total => n => String(n).padStart(Math.max(1, String(Math.max(1, total)).length), '0');
+  const numSpan = n => `<span class="ep-num${n ? '' : ' none'}">${n}</span>`;
+  const padMain = padBy(entries.length);
   let html = '';
   for (const { e, i } of list) {
-    const numLabel = e.num !== null ? String(e.num).padStart(3, '0') : String(i + 1).padStart(3, '0');
+    // 文件夹不是分集：没有真实编号就留空，不用列表序号冒充（如 063）；范围名（0000-0499）抽出 0 也视为无编号
+    const hasRealNum = e.num !== null && !(e.kind === 'folder' && e.num === 0);
+    const numLabel = hasRealNum ? padMain(e.num) : (e.kind === 'folder' ? '' : padMain(i + 1));
     const t = e.empty ? 'empty' : (e.type || (e.kind === 'folder' ? 'folder' : 'mixed'));
     html += `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" data-file="-1" title="${esc(e.name)}">
-      <span class="ep-num">${numLabel}</span>
-      <span style="flex:1">${esc(e.title || e.name)}</span>
+      ${numSpan(numLabel)}
+      <span style="flex:1">${e.kind === 'folder' ? `<span class="ep-name is-folder" data-folder="${i}">${esc(e.title || e.name)}</span>` : esc(e.title || e.name)}</span>
       <span class="ep-type" style="background:${TYPE_COLOR[t] || '#6b7280'}22;color:${TYPE_COLOR[t] || '#6b7280'}">${TYPE_LABEL[t] || '分集'}</span>
-    </div>${e.kind === 'folder' && e.count ? `<div class="ep-sub">${e.count} 个文件 · 点击播放自动连播</div>` : ''}`;
-    // 文件夹分集：内部文件直接展开到下一级，点击单个文件即播；显示完整文件名（含扩展名）
-    if (e.kind === 'folder' && (e.files || []).length) {
-      e.files.forEach((f, fi) => {
+    </div>`;
+    // 文件夹分集：内部文件默认展开到下一级，单击文件夹名可收缩/展开（收进 ep-children 容器统一控制显隐）
+    if (e.kind === 'folder') {
+      const kids = [];
+      if (e.count) kids.push(`<div class="ep-sub">${e.count} 个文件 · 点击播放自动连播</div>`);
+      (e.files || []).forEach((f, fi) => {
         const ft = f.type || 'mixed';
         const childActive = i === curIndex && curTab === fi;
-        html += `<div class="ep-item ep-child ${childActive ? 'active' : ''}" data-i="${i}" data-file="${fi}" title="${esc(f.name)}">
-          <span class="ep-num">${String(fi + 1).padStart(3, '0')}</span>
+        // 子级编号：文件名里有数字编号就显示真实编号，没有就按位置顺编；位数跟子级总数走（≤9→1~9，≤99→01~99…）
+        const padKids = padBy((e.files || []).length);
+        const childNum = (f.num !== null && f.num !== undefined) ? padKids(f.num) : padKids(fi + 1);
+        kids.push(`<div class="ep-item ep-child ${childActive ? 'active' : ''}" data-i="${i}" data-file="${fi}" title="${esc(f.name)}">
+          ${numSpan(childNum)}
           <span style="flex:1">${esc(f.name)}</span>
           <span class="ep-type" style="background:${TYPE_COLOR[ft] || '#6b7280'}22;color:${TYPE_COLOR[ft] || '#6b7280'}">${TYPE_LABEL[ft] || '文件'}</span>
-        </div>`;
+        </div>`);
       });
+      if (kids.length) html += `<div class="ep-children" data-parent="${i}">${kids.join('')}</div>`;
     }
   }
   $('epList').innerHTML = html || '<div class="empty-hint">没有匹配的分集</div>';
   $('epList').querySelectorAll('.ep-item').forEach(el => {
-    el.onclick = () => selectEntry(Number(el.dataset.i), Number(el.dataset.file), true);
+    el.onclick = ev => {
+      const i = Number(el.dataset.i);
+      // 单击文件夹名：收缩/展开下级（不触发播放）；点行上其他位置照常播放
+      const nameEl = ev.target.closest('.is-folder');
+      if (nameEl && el.dataset.file === '-1' && entries[i] && entries[i].kind === 'folder') {
+        const kidsBox = $('epList').querySelector(`.ep-children[data-parent="${i}"]`);
+        if (kidsBox) {
+          kidsBox.classList.toggle('collapsed');
+          nameEl.classList.toggle('folded');
+        }
+        return;
+      }
+      selectEntry(i, Number(el.dataset.file), true);
+    };
   });
 }
 $('epSearch').addEventListener('input', e => renderEpList(e.target.value.trim()));

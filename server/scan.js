@@ -115,12 +115,14 @@ async function listEntries(dir) {
       const inner = await safeReaddir(full);
       const files = inner.filter(i => i.isFile() && isMedia(i.name));
       const subDirs = inner.filter(i => i.isDirectory());
+      // 子级文件：抽文件名编号（无编号 num=null）；按名称自然排序——有编号的按 001002… 顺序，无编号的按默认顺序
       const fileList = files.map(f => ({
         name: f.name,
         path: path.join(full, f.name),
         type: typeOf(f.name),
         title: shortTitle(f.name),
-      }));
+        num: extractNumber(f.name).num,
+      })).sort((a, b) => naturalCompare(a.name, b.name));
       // 主类型优先级：视频 > 音频 > 图书 > 图片 > 网页
       const PRIORITY = ['video', 'audio', 'image', 'book', 'web'];
       const topType = PRIORITY.find(t => fileList.some(f => f.type === t)) || null;
@@ -147,8 +149,10 @@ async function listEntries(dir) {
       });
     }
   }
-  items.sort((a, b) => naturalCompare(a.name, b.name));
-  return items;
+  // 排序规则（用户定义）：文件夹在前（按文件名字母/自然顺序），单文件在后（自然排序）
+  const folders = items.filter(i => i.kind === 'folder').sort((a, b) => naturalCompare(a.name, b.name));
+  const looseFiles = items.filter(i => i.kind === 'file').sort((a, b) => naturalCompare(a.name, b.name));
+  return [...folders, ...looseFiles];
 }
 
 // 扫描一个分集文件夹内部 → Tab 列表（L3）或附件

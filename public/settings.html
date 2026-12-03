@@ -87,8 +87,8 @@
 
     <div class="add-section">
       <strong>添加媒体库</strong>
-      <input class="path-input" id="pathInput" placeholder="输入路径，例如 /media 或其子文件夹">
-      <p class="hint" id="pathHint">Docker 版只能访问挂载进容器的目录——compose 里把 /vol1/1000/视频 挂到 /media 时，这里填 /media 即可。直接添加父路径，里面的子文件夹不用重复勾选，会自动收编。</p>
+      <input class="path-input" id="pathInput" placeholder="输入路径，例如 /vol1/1000/视频">
+      <p class="hint" id="pathHint">填 NAS 上的原生路径（如 /vol1/1000/视频）或容器内挂载路径（如 /media）都可以——列表里显示你填的路径。直接添加父路径，子文件夹不用重复勾选，会自动收编；可以添加多条互不相干的独立路径。</p>
       <button class="btn btn-primary" id="btnProbe">试扫路径</button>
       <div id="probeResult" style="margin-top:16px"></div>
       <div class="add-foot">
