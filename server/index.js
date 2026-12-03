@@ -5,6 +5,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const scan = require('./scan');
 const store = require('./store');
+const coverMod = require('./cover');
 
 const app = express();
 const PORT = process.env.PORT || 8422;
@@ -93,7 +94,7 @@ app.get('/api/works', async (req, res) => {
         const inner = await scan.safeReaddir(full);
         count = inner.filter(i => i.isFile() && scan.isMedia(i.name)).length || inner.filter(i => i.isDirectory()).length;
       }
-      const cover = meta.cover || (await scan.findCover(full)) || null;
+      const cover = meta.cover || (await scan.findCover(full)) || meta.coverPath || null;
       works.push({
         key, name: ent.name, path: full,
         count,
@@ -122,7 +123,8 @@ app.post('/api/refresh', async (req, res) => {
       const inner = await scan.safeReaddir(full);
       const entries = await scan.listEntries(full);
       const count = entries.length;
-      const cover = await scan.findCover(full);
+      let cover = await scan.findCover(full);
+      if (!cover) cover = await coverMod.ensureVideoCover(key, full); // 目录里没图 → ffmpeg 抽视频首帧
       const patch = { count, type: scan.workType(entries) };
       if (cover) patch.coverPath = cover;
       if (!meta.intro) patch.intro = scan.makeIntro(ent.name, entries);
@@ -204,15 +206,20 @@ app.put('/api/progress', async (req, res) => {
   res.json({ ok: true });
 });
 
-// 封面图（本地文件）— 只 Serve data/covers 与媒体目录下的封面，避免任意文件读取
+// 封面图（本地文件）— 只 Serve data/covers 与媒体库目录内的图片，避免任意文件读取
 app.get('/api/image', async (req, res) => {
   const p = req.query.path;
   if (!p) return res.status(400).end();
   const abs = path.resolve(p);
-  // 允许：data 目录内、或 basename 为 cover/poster/folder 的图片
-  const base = path.basename(abs).toLowerCase();
-  const allowed = abs.startsWith(store.DATA + path.sep) || /^(cover|poster|folder|thumb)/.test(base);
-  if (!allowed) return res.status(403).end();
+  const ext = path.extname(abs).slice(1).toLowerCase();
+  const isImg = ['jpg','jpeg','png','webp','gif','bmp'].includes(ext);
+  // 允许：data 目录内、或已登记媒体库目录内的图片文件
+  let inLib = false;
+  if (isImg) {
+    const libs = await store.getLibraries();
+    inLib = libs.some(l => abs.startsWith(path.resolve(l.path) + path.sep));
+  }
+  if (!(abs.startsWith(store.DATA + path.sep) || inLib)) return res.status(403).end();
   res.sendFile(abs, err => { if (err && !res.headersSent) res.status(404).end(); });
 });
 

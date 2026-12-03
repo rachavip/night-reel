@@ -39,16 +39,19 @@ input, textarea, select { font-family: inherit; }
 .brand {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 1px;
   background: #1C2333;
   color: #fff;
   border: 4px solid var(--accent);
-  padding: 2px 10px;
+  padding: 2px 10px 2px 6px;
   border-radius: 8px;
   white-space: nowrap;
 }
+.brand-logo { width: 30px; height: 30px; object-fit: contain; flex: none; }
+@media (max-width: 720px) { .brand-logo { width: 24px; height: 24px; } }
 .brand .b-first { color: #fff; }
 .brand .b-last { color: #111; background: var(--accent); padding: 0 3px; border-radius: 3px; margin-left: 1px; }
 .topnav { display: flex; gap: 4px; flex: 1; }
@@ -58,6 +61,22 @@ input, textarea, select { font-family: inherit; }
 }
 .topnav a:hover, .topnav button:hover { background: var(--bg); color: var(--text); }
 .topnav a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.topbar-actions > button {
+  padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--muted); font-size: 13px;
+}
+.topbar-actions > button:hover { border-color: var(--accent); color: var(--accent); }
+.repo-link {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 11px; color: var(--accent); background: var(--accent-soft);
+  border: 1px solid var(--accent); border-radius: 6px;
+  font-size: 13px; line-height: 1; text-decoration: none; white-space: nowrap;
+  transition: color .15s, background .15s;
+}
+.repo-link svg { flex: none; }
+.repo-link:hover { color: #fff; background: var(--accent); }
+@media (max-width: 720px) { .repo-link span { display: none; } }
 .search-box {
   border: 1px solid var(--border); border-radius: 20px; padding: 7px 14px;
   background: var(--bg); width: 220px; outline: none; font-size: 13px;
@@ -117,12 +136,13 @@ input, textarea, select { font-family: inherit; }
 }
 .card-meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
 
-/* 版本徽章 + 浮层（照夜读那套） */
-.version-wrap { position: relative; }
+/* 版本徽章 + 浮层（照夜读那套，徽章跟在品牌后面） */
+.brand-wrap { position: relative; display: inline-flex; align-items: center; gap: 10px; }
 .version-badge {
-  padding: 3px 10px; border: 1px solid var(--line, #d1d5db); border-radius: 4px;
+  padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px;
   background: transparent; color: var(--muted, #6b7280);
-  font-size: 12px; cursor: pointer; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px; cursor: pointer; white-space: nowrap;
 }
 .version-badge:hover, .version-badge[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
 .version-badge.has-update { color: var(--accent); border-color: var(--accent); }
@@ -131,7 +151,7 @@ input, textarea, select { font-family: inherit; }
   border-radius: 50%; background: var(--accent); vertical-align: middle; box-shadow: 0 0 8px var(--accent);
 }
 .version-pop {
-  position: absolute; top: calc(100% + 12px); right: 0; z-index: 60;
+  position: absolute; top: calc(100% + 12px); left: 0; z-index: 60;
   width: min(340px, 82vw); padding: 14px 16px;
   background: var(--surface, #fff); border: 1px solid var(--line, #d1d5db);
   border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.18);
@@ -159,6 +179,22 @@ input, textarea, select { font-family: inherit; }
 /* 空状态 */
 .empty { text-align: center; padding: 80px 20px; color: var(--muted); }
 .empty h2 { color: var(--text); font-size: 20px; }
+
+/* 设置弹窗 */
+.settings-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.settings-actions { display: flex; gap: 8px; }
+.lib-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.lib-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}
+.lib-row .lib-path { flex: 1; font-size: 13px; word-break: break-all; }
+.lib-row .lib-del {
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  border-radius: 4px; padding: 3px 10px; font-size: 12px;
+}
+.lib-row .lib-del:hover { border-color: #dc2626; color: #dc2626; }
+.lib-empty { color: var(--muted); font-size: 13px; }
 
 /* 弹窗 */
 .modal-mask[hidden] { display: none; }

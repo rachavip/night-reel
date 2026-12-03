@@ -191,15 +191,28 @@ function makeIntro(workName, entries) {
   return `本作品「${workName}」共 ${ep} 个分集：${parts.join('、')}。内容由本地目录自动识别生成，可手动编辑补充。`;
 }
 
-// 找封面：目录内 cover/poster
-async function findCover(dir) {
+// 找封面：固定名 cover/poster/folder → cover|poster|thumb 开头的图 → 目录内第一张图 → 子文件夹往下找两层
+const IMG_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
+function imgEnts(ents) {
+  return ents
+    .filter(e => e.isFile() && IMG_EXTS.includes(path.extname(e.name).slice(1).toLowerCase()))
+    .sort((a, b) => naturalCompare(a.name, b.name));
+}
+async function findCover(dir, depth = 0) {
   const ents = await safeReaddir(dir);
   for (const n of COVER_NAMES) {
     if (ents.some(e => e.name.toLowerCase() === n)) return path.join(dir, n);
   }
-  for (const e of ents) {
-    if (e.isFile() && /^(cover|poster|thumb)/i.test(e.name) && ['jpg','jpeg','png','webp'].includes(path.extname(e.name).slice(1).toLowerCase())) {
-      return path.join(dir, e.name);
+  const imgs = imgEnts(ents);
+  const named = imgs.find(e => /^(cover|poster|thumb)/i.test(e.name));
+  if (named) return path.join(dir, named.name);
+  if (imgs.length) return path.join(dir, imgs[0].name);
+  if (depth < 2) {
+    const dirs = ents.filter(e => e.isDirectory() && !e.name.startsWith('.'))
+      .sort((a, b) => naturalCompare(a.name, b.name));
+    for (const d of dirs.slice(0, 8)) {
+      const hit = await findCover(path.join(dir, d.name), depth + 1);
+      if (hit) return hit;
     }
   }
   return null;

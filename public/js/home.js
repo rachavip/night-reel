@@ -82,9 +82,36 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-close]');
   if (el) closeModal(el.dataset.close);
 });
-$('btnAdd').onclick = () => openModal('addModal');
+$('btnSettings').onclick = async () => { await renderLibs(); openModal('settingsModal'); };
 $('emptyAdd').onclick = () => openModal('addModal');
 $('btnRefresh').onclick = () => loadWorks(true);
+
+// ---------- 设置：媒体库列表 ----------
+async function renderLibs() {
+  const box = $('libList');
+  try {
+    const libs = await api('/api/libraries');
+    if (!libs.length) { box.innerHTML = '<p class="lib-empty">还没有媒体库，点右上「添加媒体库」开始。</p>'; return; }
+    box.innerHTML = libs.map(l => `
+      <div class="lib-row">
+        <span class="lib-path" title="${esc(l.path)}">${esc(l.name || l.path)}</span>
+        <button class="lib-del" data-id="${esc(l.id)}">移除</button>
+      </div>`).join('');
+  } catch (e) {
+    box.innerHTML = '<p class="lib-empty">读取失败：' + esc(e.message) + '</p>';
+  }
+}
+$('libList').addEventListener('click', async e => {
+  const btn = e.target.closest('.lib-del');
+  if (!btn) return;
+  if (!confirm('移除这个媒体库路径？首页对应作品会在刷新库后消失（磁盘文件不受影响）。')) return;
+  try {
+    await api('/api/libraries/' + encodeURIComponent(btn.dataset.id), { method: 'DELETE' });
+    toast('已移除，正在刷新库…');
+    await renderLibs();
+    await loadWorks(true);
+  } catch (err) { toast('移除失败：' + err.message); }
+});
 
 // ---------- 版本徽章 + 浮层（照夜读那套） ----------
 (function initVersion() {
@@ -233,6 +260,7 @@ $('btnConfirmAdd').onclick = async () => {
     $('probeResult').innerHTML = '';
     $('btnConfirmAdd').hidden = true;
     toast(`已添加 ${picked.length} 个媒体库，正在扫描…`);
+    await renderLibs();
     await loadWorks(true);
   } catch (e) { toast('添加失败：' + e.message); }
 };
