@@ -325,7 +325,8 @@ app.get('/api/work/:key/entries', async (req, res) => {
       num: e.num, empty: !!e.empty,
       type: e.type || (e.files && e.files.length ? e.files[0].type : null),
       count: e.count || 0,
-      files: e.files || [],  // 文件夹分集的直接文件，前端展开到下一级
+      files: e.files || [],        // 文件夹分集的直接文件（兼容旧前端）
+      children: e.children || [],  // 深层树（递归子文件夹），前端按树渲染分集列表
     })),
   });
 });

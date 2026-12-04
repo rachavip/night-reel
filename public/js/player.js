@@ -10,8 +10,47 @@ let noteSort = 'time';
 let player = null;
 let lastPosition = 0;
 
-const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', mixed: '混合', empty: '空', folder: '文件夹' };
-const TYPE_COLOR = { video: '#2563eb', audio: '#16a34a', image: '#db2777', book: '#d97706', web: '#7c3aed', mixed: '#6b7280', empty: '#9ca3af', folder: '#0891b2' };
+const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', archive: '压缩包', mixed: '混合', empty: '空', folder: '文件夹' };
+const TYPE_COLOR = { video: '#2563eb', audio: '#16a34a', image: '#db2777', book: '#d97706', web: '#7c3aed', archive: '#b45309', mixed: '#6b7280', empty: '#9ca3af', folder: '#0891b2' };
+
+// 文件类型图标（致敬经典软件，素材在 public/icons/）：音频=千千静听 视频=快播
+// PDF=Adobe Reader epub=EPUB 压缩包=WinRAR；没有对应图标的类型回退到文字芯片
+const FILE_ICON = {
+  mp3: '/icons/icon-audio.png', m4a: '/icons/icon-audio.png', aac: '/icons/icon-audio.png',
+  flac: '/icons/icon-audio.png', wav: '/icons/icon-audio.png', ape: '/icons/icon-audio.png',
+  wma: '/icons/icon-audio.png', ogg: '/icons/icon-audio.png', opus: '/icons/icon-audio.png',
+  mp4: '/icons/icon-video.png', mkv: '/icons/icon-video.png', avi: '/icons/icon-video.png',
+  mov: '/icons/icon-video.png', wmv: '/icons/icon-video.png', flv: '/icons/icon-video.png',
+  webm: '/icons/icon-video.png', m4v: '/icons/icon-video.png', rmvb: '/icons/icon-video.png', ts: '/icons/icon-video.png',
+  pdf: '/icons/icon-pdf.png',
+  epub: '/icons/icon-epub.png', mobi: '/icons/icon-epub.png', azw3: '/icons/icon-epub.png',
+  zip: '/icons/icon-zip.png', rar: '/icons/icon-zip.png', '7z': '/icons/icon-zip.png',
+};
+function fileIcon(name, type) {
+  const ext = (String(name).split('.').pop() || '').toLowerCase();
+  return FILE_ICON[ext] || (type === 'audio' ? '/icons/icon-audio.png'
+    : type === 'video' ? '/icons/icon-video.png'
+    : type === 'archive' ? '/icons/icon-zip.png' : null);
+}
+// 文件夹图标（矢量，照设计稿画：有货的探纸角 / 空的半透明无纸角）
+function folderSvg(empty) {
+  if (empty) {
+    return `<svg class="ep-fic" viewBox="0 0 16 13" width="16" height="13" opacity=".45" aria-hidden="true"><rect x="0" y="0" width="16" height="12" rx="2" fill="#E9A93B"/><rect x="0" y="3" width="16" height="10" rx="2" fill="#FFD970"/></svg>`;
+  }
+  return `<svg class="ep-fic" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true"><rect x="4" y="0" width="8" height="5" rx="1" fill="#dfe6ee"/><rect x="0" y="2" width="16" height="12" rx="2" fill="#E9A93B"/><rect x="0" y="5" width="16" height="9" rx="2" fill="#FFD970"/></svg>`;
+}
+
+// 折叠状态按文件夹路径记录；默认全部展开（思维导图式：单击该层文件夹行切换收起/展开）
+const foldedSet = new Set();
+
+// 深度优先展平某棵子树里的所有文件（顺序与树展示顺序一致），作为播放 tabs
+function flattenFiles(nodes, group, out = []) {
+  for (const n of nodes || []) {
+    if (n.kind === 'file') out.push({ name: n.name, path: n.path, type: n.type, title: n.title, group });
+    else flattenFiles(n.children, n.title || n.name, out);
+  }
+  return out;
+}
 
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -70,57 +109,77 @@ $('introSave').onclick = async () => {
 };
 
 function renderEpList(filter = '') {
-  const list = entries.map((e, i) => ({ e, i })).filter(({ e }) => !filter || (e.title + e.name).toLowerCase().includes(filter.toLowerCase()));
-  // 编号芯片：空编号隐藏芯片但保留占位对齐（文件夹名前不放程序编的假号）
-  // 位数跟总数走：≤9 个编 1~9，≤99 个编 01~99，≤999 个编 001~999，以此类推
-  const padBy = total => n => String(n).padStart(Math.max(1, String(Math.max(1, total)).length), '0');
-  const numSpan = n => `<span class="ep-num${n ? '' : ' none'}">${n}</span>`;
-  const padMain = padBy(entries.length);
-  let html = '';
-  for (const { e, i } of list) {
-    // 文件夹不是分集：没有真实编号就留空，不用列表序号冒充（如 063）；范围名（0000-0499）抽出 0 也视为无编号
-    const hasRealNum = e.num !== null && !(e.kind === 'folder' && e.num === 0);
-    const numLabel = hasRealNum ? padMain(e.num) : (e.kind === 'folder' ? '' : padMain(i + 1));
-    const t = e.empty ? 'empty' : (e.type || (e.kind === 'folder' ? 'folder' : 'mixed'));
-    html += `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" data-file="-1" title="${esc(e.name)}">
-      ${numSpan(numLabel)}
-      <span style="flex:1">${e.kind === 'folder' ? `<span class="ep-name is-folder" data-folder="${i}">${esc(e.title || e.name)}</span>` : esc(e.title || e.name)}</span>
-      <span class="ep-type" style="background:${TYPE_COLOR[t] || '#6b7280'}22;color:${TYPE_COLOR[t] || '#6b7280'}">${TYPE_LABEL[t] || '分集'}</span>
-    </div>`;
-    // 文件夹分集：内部文件默认展开到下一级，单击文件夹名可收缩/展开（收进 ep-children 容器统一控制显隐）
-    if (e.kind === 'folder') {
-      const kids = [];
-      if (e.count) kids.push(`<div class="ep-sub">${e.count} 个文件 · 点击播放自动连播</div>`);
-      (e.files || []).forEach((f, fi) => {
-        const ft = f.type || 'mixed';
-        const childActive = i === curIndex && curTab === fi;
-        // 子级编号：文件名里有数字编号就显示真实编号，没有就按位置顺编；位数跟子级总数走（≤9→1~9，≤99→01~99…）
-        const padKids = padBy((e.files || []).length);
-        const childNum = (f.num !== null && f.num !== undefined) ? padKids(f.num) : padKids(fi + 1);
-        kids.push(`<div class="ep-item ep-child ${childActive ? 'active' : ''}" data-i="${i}" data-file="${fi}" title="${esc(f.name)}">
-          ${numSpan(childNum)}
-          <span style="flex:1">${esc(f.name)}</span>
-          <span class="ep-type" style="background:${TYPE_COLOR[ft] || '#6b7280'}22;color:${TYPE_COLOR[ft] || '#6b7280'}">${TYPE_LABEL[ft] || '文件'}</span>
-        </div>`);
-      });
-      if (kids.length) html += `<div class="ep-children" data-parent="${i}">${kids.join('')}</div>`;
-    }
+  const f = filter.toLowerCase();
+  const selfMatch = n => !f || (n.title + n.name).toLowerCase().includes(f);
+  // 过滤时文件夹自身或任一后代命中就保留，且全部强制展开
+  function treeMatch(n) {
+    if (!f) return true;
+    if (n.kind === 'file') return selfMatch(n);
+    return selfMatch(n) || (n.children || []).some(treeMatch);
   }
+  let fidSeq = 0;
+  // 渲染一个树节点（文件夹或文件）；flatIdx 提供文件路径 → 播放序号映射
+  function renderNode(node, depth, entryIdx, flatIdx) {
+    const indent = `margin-left:${depth * 18}px`;
+    if (node.kind === 'folder') {
+      const hasKids = !node.empty && (node.children || []).length > 0;
+      const folded = !f && foldedSet.has(node.path);
+      const badge = node.empty ? '空' : (node.count ? `${node.count} 项` : '');
+      const fid = 'F' + (fidSeq++);
+      let h = `<div class="ep-item ep-folder ${node.empty ? 'empty' : ''}" style="${indent}" data-fold="${fid}" data-path="${esc(node.path)}" title="${esc(node.name)}">
+        <span class="ep-arrow ${folded ? 'folded' : ''} ${hasKids ? '' : 'none'}"></span>
+        ${folderSvg(node.empty)}
+        <span class="ep-name" style="flex:1">${esc(node.title || node.name)}</span>
+        ${badge ? `<span class="ep-badge">${badge}</span>` : ''}
+      </div>`;
+      if (hasKids && (!folded || f)) {
+        const kids = node.children
+          .filter(c => treeMatch(c))
+          .map(c => renderNode(c, depth + 1, entryIdx, flatIdx))
+          .join('');
+        h += `<div class="ep-tree ${folded ? 'collapsed' : ''}" data-fold="${fid}">${kids}</div>`;
+      }
+      return h;
+    }
+    // 文件节点：类型图标 + 文件名；没有对应图标的类型回退到文字芯片
+    const fi = flatIdx.get(node.path);
+    const active = entryIdx === curIndex && curTab === fi;
+    const ic = fileIcon(node.name, node.type);
+    return `<div class="ep-item ep-child ${active ? 'active' : ''}" style="${indent}" data-i="${entryIdx}" data-file="${fi}" title="${esc(node.name)}">
+      ${ic ? `<img class="ep-file-ic" src="${ic}" alt="">` : `<span class="ep-type">${TYPE_LABEL[node.type] || '文件'}</span>`}
+      <span style="flex:1">${esc(node.title || node.name)}</span>
+    </div>`;
+  }
+  let html = '';
+  entries.forEach((e, i) => {
+    if (f && !treeMatch(e)) return;
+    if (e.kind === 'folder') {
+      const flat = flattenFiles(e.children || []);
+      const flatIdx = new Map(flat.map((t, idx) => [t.path, idx]));
+      html += renderNode(e, 0, i, flatIdx);
+    } else {
+      // 顶层散装文件：类型图标 + 名称
+      const ic = fileIcon(e.name, e.type);
+      html += `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" data-file="-1" title="${esc(e.name)}">
+        ${ic ? `<img class="ep-file-ic" src="${ic}" alt="">` : `<span class="ep-type">${TYPE_LABEL[e.type] || '分集'}</span>`}
+        <span style="flex:1">${esc(e.title || e.name)}</span>
+      </div>`;
+    }
+  });
   $('epList').innerHTML = html || '<div class="empty-hint">没有匹配的分集</div>';
   $('epList').querySelectorAll('.ep-item').forEach(el => {
-    el.onclick = ev => {
-      const i = Number(el.dataset.i);
-      // 单击文件夹名：收缩/展开下级（不触发播放）；点行上其他位置照常播放
-      const nameEl = ev.target.closest('.is-folder');
-      if (nameEl && el.dataset.file === '-1' && entries[i] && entries[i].kind === 'folder') {
-        const kidsBox = $('epList').querySelector(`.ep-children[data-parent="${i}"]`);
-        if (kidsBox) {
-          kidsBox.classList.toggle('collapsed');
-          nameEl.classList.toggle('folded');
-        }
+    el.onclick = () => {
+      // 单击文件夹行：收缩/展开该层下级（思维导图式，不触发播放）；空文件夹无下级，点击无动作
+      if (el.dataset.fold !== undefined) {
+        const fid = el.dataset.fold;
+        const p = el.dataset.path;
+        if (foldedSet.has(p)) foldedSet.delete(p); else foldedSet.add(p);
+        el.querySelector('.ep-arrow')?.classList.toggle('folded');
+        const tree = $('epList').querySelector(`.ep-tree[data-fold="${fid}"]`);
+        if (tree) tree.classList.toggle('collapsed');
         return;
       }
-      selectEntry(i, Number(el.dataset.file), true);
+      selectEntry(Number(el.dataset.i), Number(el.dataset.file), true);
     };
   });
 }
@@ -139,8 +198,14 @@ async function selectEntry(i, fileIdx = 0, auto = false) {
     return;
   }
   if (e.kind === 'folder') {
-    const r = await api(`/api/entry/files?path=${encodeURIComponent(e.path)}`);
-    tabs = [...r.files, ...r.dirs.flatMap(d => d.files.map(f => ({ ...f, group: d.name })))];
+    // 优先用扫描好的深层树（顺序与列表展示一致）；旧数据没有 children 时回退接口
+    const flat = flattenFiles(e.children || []);
+    if (flat.length) {
+      tabs = flat;
+    } else {
+      const r = await api(`/api/entry/files?path=${encodeURIComponent(e.path)}`);
+      tabs = [...r.files, ...r.dirs.flatMap(d => d.files.map(f => ({ ...f, group: d.name })))];
+    }
     curTab = Math.min(Math.max(0, fileIdx), Math.max(0, tabs.length - 1));
     renderTabs();
     if (tabs.length) await showTab(curTab, { auto });

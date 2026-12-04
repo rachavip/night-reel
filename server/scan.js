@@ -10,10 +10,11 @@ const EXT = {
   image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'tif', 'tiff', 'heic'],
   book:  ['pdf', 'epub', 'mobi', 'azw3', 'txt', 'docx', 'doc', 'md', 'rtf', 'djvu'],
   web:   ['html', 'htm', 'url', 'mhtml'],
+  archive: ['zip', 'rar', '7z'],
 };
 const EXT_MAP = {};
 for (const [t, list] of Object.entries(EXT)) for (const e of list) EXT_MAP[e] = t;
-const MEDIA_TYPES = new Set(['video', 'audio', 'image', 'book', 'web']);
+const MEDIA_TYPES = new Set(['video', 'audio', 'image', 'book', 'web', 'archive']);
 const COVER_NAMES = ['cover.jpg', 'cover.jpeg', 'cover.png', 'poster.jpg', 'poster.png', 'folder.jpg', 'folder.png'];
 
 function typeOf(name) {
@@ -46,13 +47,15 @@ function naturalCompare(a, b) {
 }
 
 // 短标题：去掉编号前缀和扩展名，截到 max 字符
+// 显示规范化：全角斜杠／在中文字体里渲染成突兀的长斜线，统一显示为半角 /
 function shortTitle(name, max = 28) {
   let s = name.replace(/\.[^.]+$/, '');
   s = s.replace(/^\d+[\s._-]+/, '');
   s = s.replace(/^day\s*\d+[\s._-]*/i, '');
   s = s.replace(/^第\s*\d+\s*[课集节回期]?[\s._：-]*/, '');
+  s = s.replace(/\uFF0F/g, '/');
   s = s.trim();
-  if (!s) s = name.replace(/\.[^.]+$/, '');
+  if (!s) s = name.replace(/\.[^.]+$/, '').replace(/\uFF0F/g, '/');
   return s.length > max ? s.slice(0, max) + '…' : s;
 }
 
@@ -103,8 +106,55 @@ async function probe(dir) {
   return { dir, folders };
 }
 
+// 递归扫一层目录 → 树形子节点（文件夹在前、文件在后，各级自然排序）
+// 不限层数，想钻多深钻多深；跳过软链接（快捷方式），防止目录环套环把扫描绕死
+async function buildChildren(dir, depth = 1, visited = new Set()) {
+  const key = path.resolve(dir);
+  if (visited.has(key)) return []; // 防环：同一个目录在一次扫描里只进一次
+  visited.add(key);
+  const ents = await safeReaddir(dir);
+  const folders = [];
+  const files = [];
+  for (const ent of ents) {
+    if (ent.name.startsWith('.')) continue;
+    if (ent.isSymbolicLink()) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      const children = await buildChildren(full, depth + 1, visited);
+      // 深层文件总数（含所有后代）
+      const count = children.reduce((n, c) => n + (c.kind === 'file' ? 1 : c.count), 0);
+      const childTypes = new Set(children.map(c => c.type).filter(Boolean));
+      const PRIORITY = ['video', 'audio', 'image', 'book', 'web', 'archive'];
+      folders.push({
+        kind: 'folder',
+        name: ent.name,
+        path: full,
+        title: shortTitle(ent.name),
+        ...extractNumber(ent.name),
+        type: PRIORITY.find(t => childTypes.has(t)) || null,
+        count,
+        empty: children.length === 0,
+        children,
+      });
+    } else if (ent.isFile() && isMedia(ent.name)) {
+      files.push({
+        kind: 'file',
+        name: ent.name,
+        path: full,
+        type: typeOf(ent.name),
+        title: shortTitle(ent.name),
+        ...extractNumber(ent.name),
+      });
+    }
+  }
+  folders.sort((a, b) => naturalCompare(a.name, b.name));
+  files.sort((a, b) => naturalCompare(a.name, b.name));
+  return [...folders, ...files];
+}
+
 // 扫描一个作品目录 → 分集列表（L2）
 // 规则：目录内的媒体文件 + 子文件夹都算一集；空文件夹保留条目；缺号由调用方按 num 处理
+// 文件夹分集带 children（递归树，不限层数），前端按树渲染分集列表
 async function listEntries(dir) {
   const ents = await safeReaddir(dir);
   const items = [];
@@ -123,9 +173,12 @@ async function listEntries(dir) {
         title: shortTitle(f.name),
         num: extractNumber(f.name).num,
       })).sort((a, b) => naturalCompare(a.name, b.name));
-      // 主类型优先级：视频 > 音频 > 图书 > 图片 > 网页
-      const PRIORITY = ['video', 'audio', 'image', 'book', 'web'];
+      // 主类型优先级：视频 > 音频 > 图书 > 图片 > 网页 > 压缩包
+      const PRIORITY = ['video', 'audio', 'image', 'book', 'web', 'archive'];
       const topType = PRIORITY.find(t => fileList.some(f => f.type === t)) || null;
+      // 深层树（递归扫子文件夹，不限层数），前端按树渲染；count 为深层文件总数
+      const children = await buildChildren(full);
+      const deepCount = children.reduce((n, c) => n + (c.kind === 'file' ? 1 : c.count), 0);
       items.push({
         kind: 'folder',
         name: ent.name,
@@ -133,10 +186,11 @@ async function listEntries(dir) {
         title: shortTitle(ent.name),
         ...extractNumber(ent.name),
         type: topType,
-        count: files.length,
+        count: deepCount,
         empty: files.length === 0 && subDirs.length === 0,
         files: fileList,
         subDirs: subDirs.map(d => d.name),
+        children,
       });
     } else if (ent.isFile() && isMedia(ent.name)) {
       items.push({
@@ -175,6 +229,8 @@ async function listFolderFiles(dir) {
     }
   }
   files.sort((a, b) => naturalCompare(a.name, b.name));
+  // 子文件夹也要自然排序（否则 Day1 → Day10 → Day11 → … → Day2 乱序）
+  dirs.sort((a, b) => naturalCompare(a.name, b.name));
   // 去掉空目录
   const activeDirs = dirs.filter(d => d.files.length > 0);
   return { files, dirs: activeDirs };
@@ -189,7 +245,7 @@ function makeIntro(workName, entries) {
       : e.type;
     counts[t] = (counts[t] || 0) + 1;
   }
-  const label = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', mixed: '混合', empty: '空条目' };
+  const label = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', archive: '压缩包', mixed: '混合', empty: '空条目' };
   const parts = Object.entries(counts).map(([k, v]) => `${v} ${label[k] || k}`);
   const ep = entries.length;
   return `本作品「${workName}」共 ${ep} 个分集：${parts.join('、')}。内容由本地目录自动识别生成，可手动编辑补充。`;
@@ -235,6 +291,6 @@ function workType(entries) {
 
 module.exports = {
   EXT, EXT_MAP, MEDIA_TYPES, typeOf, isMedia, isMediaExt,
-  extractNumber, naturalCompare, shortTitle,
+  extractNumber, naturalCompare, shortTitle, buildChildren,
   probe, listEntries, listFolderFiles, makeIntro, findCover, workType, safeReaddir,
 };
