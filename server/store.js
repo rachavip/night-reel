@@ -56,7 +56,9 @@ async function readJson(file, fallback) {
 async function writeJson(file, obj) {
   const tmp = file + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8');
-  // Windows 下目标文件可能被杀毒软件/别的句柄短暂占用，rename 报 EPERM——重试而不是崩进程
+  // Windows 下 rename 可能报两类瞬时错误，都重试而不是崩进程：
+  // EPERM/EACCES = 目标文件被杀毒软件/别的句柄短暂占用
+  // ENOENT       = tmp 文件被杀毒扫描后短暂吞掉，重写 tmp 再试
   for (let tries = 0; ; tries++) {
     try {
       await fsp.rename(tmp, file);
@@ -64,6 +66,11 @@ async function writeJson(file, obj) {
     } catch (e) {
       if ((e.code === 'EPERM' || e.code === 'EACCES') && tries < 4) {
         await new Promise(r => setTimeout(r, 100 * (tries + 1)));
+        continue;
+      }
+      if (e.code === 'ENOENT' && tries < 4) {
+        await new Promise(r => setTimeout(r, 100 * (tries + 1)));
+        try { await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8'); } catch (_) {}
         continue;
       }
       throw e;

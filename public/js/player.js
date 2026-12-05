@@ -9,6 +9,10 @@ let notes = [];
 let noteSort = 'time';
 let player = null;
 let lastPosition = 0;
+let mirrorOn = false;     // 镜像画面（左右翻转）
+let loopOne = false;      // 单集循环
+let autoPlayOn = true;    // 自动开播
+let chainPlay = false;    // 连播链上的自动切换，不受「自动开播」限制
 
 const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', archive: '压缩包', mixed: '混合', empty: '空', folder: '文件夹' };
 const TYPE_COLOR = { video: '#2563eb', audio: '#16a34a', image: '#db2777', book: '#d97706', web: '#7c3aed', archive: '#b45309', mixed: '#6b7280', empty: '#9ca3af', folder: '#0891b2' };
@@ -185,6 +189,218 @@ function renderEpList(filter = '') {
 }
 $('epSearch').addEventListener('input', e => renderEpList(e.target.value.trim()));
 
+// ── B 站式悬浮控制条：鼠标在画面上动就出现，停手 2.5 秒淡出；暂停时常显 ──
+let ctrlTimer = 0;
+function showControls() {
+  const bar = $('controls');
+  if (bar.hidden) return;
+  bar.classList.add('on');
+  $('topTitle').classList.add('on');
+  if (ctrlTimer) clearTimeout(ctrlTimer);
+  ctrlTimer = setTimeout(() => {
+    if (player && !player.paused) { bar.classList.remove('on'); $('topTitle').classList.remove('on'); }
+  }, 2500);
+}
+$('playerBox').addEventListener('mousemove', showControls);
+$('playerBox').addEventListener('mouseleave', () => {
+  if (player && !player.paused) { $('controls').classList.remove('on'); $('topTitle').classList.remove('on'); }
+});
+
+// ── 中央播放/暂停反馈动画 + 双击手势提示（B 站式）──
+function showFeedback(kind) {
+  const el = $('ctrlFeedback');
+  el.innerHTML = kind === 'play'
+    ? '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>';
+  el.hidden = false;
+  el.style.animation = 'none'; el.offsetHeight; el.style.animation = '';
+  clearTimeout(showFeedback._t);
+  showFeedback._t = setTimeout(() => { el.hidden = true; }, 520);
+}
+function showHint(text, side) {
+  const el = $('ctrlHint');
+  el.textContent = text;
+  el.className = `ctrl-hint ${side}`;
+  el.hidden = false;
+  clearTimeout(showHint._t);
+  showHint._t = setTimeout(() => { el.hidden = true; }, 800);
+}
+// 单击画面=播放/暂停；双击左 1/3=快退 5s、右 1/3=快进 5s、中间=全屏（B 站手势）
+(() => {
+  let clickTimer = 0;
+  $('stage').addEventListener('click', () => {
+    if (!player || player.tagName !== 'VIDEO') return;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => $('playBtn').click(), 240);
+  });
+  $('stage').addEventListener('dblclick', e => {
+    if (!player || player.tagName !== 'VIDEO') return;
+    clearTimeout(clickTimer);
+    e.preventDefault();
+    const r = $('stage').getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    if (x < 0.33) {
+      player.currentTime = Math.max(0, player.currentTime - 5);
+      showHint('快退 5s', 'left');
+    } else if (x > 0.67) {
+      player.currentTime = Math.min(player.duration || 1e9, player.currentTime + 5);
+      showHint('快进 5s', 'right');
+    } else if (!$('fullBtn').hidden) {
+      $('fullBtn').click();
+    }
+  });
+})();
+
+// ── 快捷键：空格=播放/暂停，←→=快退/快进 5 秒，↑↓=音量，F=全屏；输入框里不抢键 ──
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+  if (!player) return;
+  const hasDur = isFinite(player.duration) && player.duration > 0;
+  switch (e.code) {
+    case 'Space':
+      e.preventDefault();
+      $('playBtn').onclick();
+      break;
+    case 'ArrowLeft':
+      e.preventDefault();
+      if (hasDur) player.currentTime = Math.max(0, player.currentTime - 5);
+      break;
+    case 'ArrowRight':
+      e.preventDefault();
+      if (hasDur) player.currentTime = Math.min(player.duration, player.currentTime + 5);
+      break;
+    case 'ArrowUp':
+      e.preventDefault();
+      player.volume = Math.min(1, player.volume + 0.05);
+      player.muted = false;
+      syncVolumeUI();
+      break;
+    case 'ArrowDown':
+      e.preventDefault();
+      player.volume = Math.max(0, player.volume - 0.05);
+      syncVolumeUI();
+      break;
+    case 'KeyF':
+      if (!$('fullBtn').hidden) $('fullBtn').onclick();
+      break;
+  }
+});
+
+// ── 播放设置菜单：镜像画面 / 单集循环 / 自动开播 ──
+function applyMirror() {
+  if (!player || player.tagName !== 'VIDEO') return;
+  player.style.transform = mirrorOn ? 'scaleX(-1)' : '';
+}
+$('ctrlGear').onclick = e => {
+  e.stopPropagation();
+  $('settingsPop').hidden = !$('settingsPop').hidden;
+};
+document.addEventListener('click', e => {
+  if (!$('settingsPop').hidden && !e.target.closest('.ctrl-settings')) $('settingsPop').hidden = true;
+});
+$('tglMirror').onclick = () => {
+  mirrorOn = !mirrorOn;
+  $('tglMirror').classList.toggle('on', mirrorOn);
+  applyMirror();
+};
+$('tglLoop').onclick = () => {
+  loopOne = !loopOne;
+  if (player) player.loop = loopOne;
+  $('tglLoop').classList.toggle('on', loopOne);
+};
+$('tglAutoplay').onclick = () => {
+  autoPlayOn = !autoPlayOn;
+  $('tglAutoplay').classList.toggle('on', autoPlayOn);
+};
+$('popMore').onclick = () => { $('settingsPop').hidden = true; toast('更多播放设置敬请期待'); };
+
+// ── 音量 UI 同步：竖条高度 + 顶部数字 + 喇叭/静音图标 ──
+function syncVolumeUI() {
+  if (!player) return;
+  const pct = Math.round(player.muted ? 0 : player.volume * 100);
+  $('volNum').textContent = pct;
+  $('volFill').style.height = pct + '%';
+  $('icVol').hidden = player.muted || player.volume === 0;
+  $('icMute').hidden = !(player.muted || player.volume === 0);
+}
+
+// ── 倍速菜单：悬停弹出竖排菜单，点选即生效（B 站式）；点击按钮也可切换显隐 ──
+(() => {
+  const wrap = $('rateWrap'), menu = $('rateMenu');
+  wrap.addEventListener('mouseenter', () => { menu.hidden = false; });
+  wrap.addEventListener('mouseleave', () => { menu.hidden = true; });
+  $('rateBtn').addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+  document.addEventListener('click', e => {
+    if (!menu.hidden && !e.target.closest('#rateWrap')) menu.hidden = true;
+  });
+  menu.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-rate]');
+    if (!btn || !player) return;
+    player.playbackRate = Number(btn.dataset.rate);
+    menu.querySelectorAll('button').forEach(b => b.classList.toggle('cur', b === btn));
+    $('rateBtn').textContent = `倍速 ${btn.dataset.rate}x`;
+    menu.hidden = true;
+  });
+})();
+// 恢复上次倍速标记（showTab 后会重设播放器，menu 高亮在绑定里同步）
+function markRateMenu(rate) {
+  $('rateMenu').querySelectorAll('button').forEach(b => b.classList.toggle('cur', Number(b.dataset.rate) === rate));
+  $('rateBtn').textContent = `倍速 ${rate}x`;
+}
+// ── 音量竖条：悬停弹出；点击/拖动竖轨调音量 ──
+(() => {
+  const wrap = $('volWrap'), pop = $('volPop'), track = $('volTrack');
+  wrap.addEventListener('mouseenter', () => { syncVolumeUI(); pop.hidden = false; });
+  wrap.addEventListener('mouseleave', () => { pop.hidden = true; });
+  function setFromEvent(e) {
+    if (!player) return;
+    const r = track.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height));
+    player.volume = ratio;
+    player.muted = false;
+    syncVolumeUI();
+  }
+  track.addEventListener('pointerdown', e => {
+    setFromEvent(e);
+    const move = ev => setFromEvent(ev);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
+})();
+
+// ── 进度条：贴顶细条，点击/拖动跳转（B 站式）──
+(() => {
+  const top = $('ctrlTop'), played = $('ctrlPlayed'), buffer = $('ctrlBuffer');
+  function setFromEvent(e) {
+    if (!player || !isFinite(player.duration) || player.duration <= 0) return;
+    const r = top.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    player.currentTime = ratio * player.duration;
+    played.style.width = (ratio * 100) + '%';
+  }
+  top.addEventListener('pointerdown', e => {
+    if (!player) return;
+    top.classList.add('dragging');
+    setFromEvent(e);
+    const move = ev => setFromEvent(ev);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); top.classList.remove('dragging'); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
+  // 缓冲进度（能取到就显示，取不到不碍事）
+  top._updateBuffer = () => {
+    try {
+      const b = player && player.buffered;
+      if (b && b.length && isFinite(player.duration)) {
+        const end = b.end(b.length - 1);
+        buffer.style.width = (end / player.duration * 100) + '%';
+      }
+    } catch (_) {}
+  };
+})();
+
 async function selectEntry(i, fileIdx = 0, auto = false) {
   stopPlayer();
   curIndex = i;
@@ -193,7 +409,7 @@ async function selectEntry(i, fileIdx = 0, auto = false) {
   const stage = $('stage');
   if (e.empty) {
     stage.innerHTML = '<div class="placeholder"><div class="big">—</div><div>本文件夹无文件</div></div>';
-    $('controls').hidden = true; $('tabBar').innerHTML = '';
+    $('controls').hidden = true; $('tabBar').innerHTML = ''; $('tabBar').hidden = true;
     await loadNotes();
     return;
   }
@@ -223,12 +439,11 @@ async function selectEntry(i, fileIdx = 0, auto = false) {
 }
 
 function renderTabs() {
-  $('tabBar').innerHTML = tabs.map((t, i) => `
-    <button class="tab ${i === curTab ? 'active' : ''}" data-i="${i}">${t.group ? esc(t.group) + ' / ' : ''}${esc(t.title || t.name)}</button>
-  `).join('');
-  $('tabBar').querySelectorAll('.tab').forEach(el => {
-    el.onclick = () => { curTab = Number(el.dataset.i); renderTabs(); showTab(curTab, { auto: true }); };
-  });
+  // 分集切换条不再显示：右侧已有完整分集列表，这里重复了（2026-12-05 用户要求去掉）
+  // 保留函数与 curTab 状态：键盘上/下集切换等逻辑仍依赖 renderTabs() 调用点
+  const bar = $('tabBar');
+  bar.innerHTML = '';
+  bar.hidden = true;
 }
 
 function stopPlayer() {
@@ -237,9 +452,17 @@ function stopPlayer() {
 }
 
 function bindMediaControls(isAudio, auto = false) {
-  // 音频用不上画中画/全屏，直接隐藏
+  // 音频用不上画中画/全屏，直接隐藏；音频无画面可遮，控制条回到画面下方常态显示
   $('pipBtn').hidden = isAudio;
   $('fullBtn').hidden = isAudio;
+  $('playerBox').classList.toggle('audio-mode', isAudio);
+  $('rowMirror').hidden = isAudio; // 镜像只对有画面的视频有意义
+  // 左上角标题条：作品名 · 当前分集（B 站式随控制条出现）
+  const ep = tabs[curTab];
+  $('topTitle').textContent = `${$('workTitle').textContent}${ep ? ' · ' + (ep.title || ep.name) : ''}`;
+  player.loop = loopOne;
+  applyMirror();
+  showControls();
   player.onloadedmetadata = async () => {
     const p = await api(`/api/progress?work=${encodeURIComponent(key)}&ep=${encodeURIComponent(epKey(curEntry()))}`);
     lastPosition = p.position || 0;
@@ -247,14 +470,16 @@ function bindMediaControls(isAudio, auto = false) {
       player.currentTime = lastPosition;
       toast(`上次看到 ${fmtTime(lastPosition)}`);
     }
-    if (auto) player.play().catch(() => {});
+    if (auto && (autoPlayOn || chainPlay)) player.play().catch(() => {});
   };
-  // 播放状态与按钮文字同步（自动播放时按钮文字也要跟着变）
-  player.onplay = () => { $('playBtn').textContent = '暂停'; };
-  player.onpause = () => { $('playBtn').textContent = '播放'; };
-  // 播完自动连播：文件夹分集先走完内部文件，再跳下一个分集
+  // 播放状态与图标同步（自动播放也要跟着变）；切换时中央反馈动画
+  player.onplay = () => { $('icPlay').hidden = true; $('icPause').hidden = false; showFeedback('play'); showControls(); };
+  player.onpause = () => { $('icPlay').hidden = false; $('icPause').hidden = true; showFeedback('pause'); showControls(); };
+  // 播完自动连播：文件夹分集先走完内部文件，再跳下一个分集（连播链不受「自动开播」限制）
   player.onended = async () => {
-    $('playBtn').textContent = '播放';
+    $('icPlay').hidden = false; $('icPause').hidden = true;
+    if (loopOne) return; // 单集循环时 onended 基本不触发，兜底
+    chainPlay = true;
     const e = curEntry();
     if (e && e.kind === 'folder' && curTab < tabs.length - 1) {
       curTab++;
@@ -265,11 +490,14 @@ function bindMediaControls(isAudio, auto = false) {
         if (!entries[n].empty) { await selectEntry(n, 0, true); break; }
       }
     }
+    chainPlay = false;
   };
   player.ontimeupdate = () => {
     const dur = player.duration || 0;
     $('timeLabel').textContent = `${fmtTime(player.currentTime)} / ${fmtTime(dur)}`;
-    $('seek').value = dur ? Math.round(player.currentTime / dur * 1000) : 0;
+    $('ctrlPlayed').style.width = dur ? (player.currentTime / dur * 100) + '%' : '0%';
+    const top = $('ctrlTop');
+    if (top._updateBuffer) top._updateBuffer();
     if (player.currentTime) {
       api(`/api/progress`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -278,32 +506,23 @@ function bindMediaControls(isAudio, auto = false) {
     }
     updateNoteTime();
   };
+  // 播放/暂停：图标切换 + 中央反馈
   $('playBtn').onclick = () => {
-    if (player.paused) { player.play(); $('playBtn').textContent = '暂停'; }
-    else { player.pause(); $('playBtn').textContent = '播放'; }
+    if (!player) return;
+    if (player.paused) { player.play(); $('icPlay').hidden = true; $('icPause').hidden = false; }
+    else { player.pause(); $('icPlay').hidden = false; $('icPause').hidden = true; }
   };
-  $('seek').oninput = e => { if (player && player.duration) player.currentTime = e.target.value / 1000 * player.duration; };
-  // 音量：静音切换 + 滑杆（补上原生控制条去掉后的音量功能）
+  // 音量：点喇叭=静音切换；悬停弹竖条调音量
   $('muteBtn').onclick = () => {
     if (!player) return;
     player.muted = !player.muted;
-    $('muteBtn').textContent = player.muted ? '静音' : '声音';
+    syncVolumeUI();
   };
-  $('volume').oninput = e => {
-    if (!player) return;
-    player.volume = e.target.value / 100;
-    player.muted = false;
-    $('muteBtn').textContent = '声音';
-  };
-  $('rateSel').onchange = e => { if (player) player.playbackRate = Number(e.target.value); };
+  markRateMenu(player.playbackRate || 1);
+  syncVolumeUI();
   $('pipBtn').onclick = async () => { if (isAudio) return; try { await player.requestPictureInPicture(); } catch (_) { toast('浏览器不支持画中画'); } };
   $('fullBtn').onclick = () => { if (player.requestFullscreen) player.requestFullscreen(); };
-  // 上一集/下一集：文件夹分集先在内部文件间切换，到头再跳分集
-  $('prevBtn').onclick = async () => {
-    const e = curEntry();
-    if (e && e.kind === 'folder' && curTab > 0) { curTab--; renderTabs(); await showTab(curTab, { auto: player && !player.paused }); }
-    else await selectEntry(Math.max(0, curIndex - 1), 0, true);
-  };
+  // 下一集：文件夹分集先在内部文件间切换，到头再跳分集（上一集走键盘 ← / 分集列表）
   $('nextBtn').onclick = async () => {
     const e = curEntry();
     if (e && e.kind === 'folder' && curTab < tabs.length - 1) { curTab++; renderTabs(); await showTab(curTab, { auto: player && !player.paused }); }
@@ -370,6 +589,15 @@ async function showTab(i, opts = {}) {
             <button id="pdfZoomOut" title="缩小">−</button>
             <span id="pdfZoomLabel">适应</span>
             <button id="pdfZoomIn" title="放大">＋</button>
+            <span class="pdf-gap"></span>
+            <label class="pdf-auto-label">自动翻页
+              <select id="pdfAutoRate">
+                <option value="0">关</option>
+                <option value="1">1x · 4秒/页</option>
+                <option value="2">2x · 2秒/页</option>
+                <option value="4">4x · 1秒/页</option>
+              </select>
+            </label>
           </div>
           <div class="pdf-scroll" id="pdfScroll"><canvas id="pdfCanvas"></canvas></div>
         </div>`;
@@ -497,8 +725,10 @@ load();
 
 // ---------- 自建 PDF 阅读器 ----------
 let pdfState = null; // { doc, page, zoom, rendering, pending }
+let pdfAutoTimer = 0; // 自动翻页定时器（0=关）
 
 async function initPdfViewer(src) {
+  if (pdfAutoTimer) { clearInterval(pdfAutoTimer); pdfAutoTimer = 0; }
   const lib = window.pdfjsLib;
   if (!lib) {
     $('pdfScroll').innerHTML = '<div class="notice"><h4>PDF 组件加载失败</h4>请刷新页面重试。</div>';
@@ -530,9 +760,10 @@ async function renderPdfPage() {
     const scroll = $('pdfScroll');
     if (!canvas || !scroll) { pdfState.rendering = false; return; }
     const vp1 = p.getViewport({ scale: 1 });
+    // 「适应」= 按宽度撑满查看器（书页上下滚动看），竖版页不再缩成一小块
     const scale = pdfState.zoom > 0
       ? pdfState.zoom
-      : Math.max(0.1, Math.min((scroll.clientHeight - 20) / vp1.height, (scroll.clientWidth - 20) / vp1.width));
+      : Math.max(0.1, (scroll.clientWidth - 20) / vp1.width);
     const vp = p.getViewport({ scale });
     canvas.width = vp.width;
     canvas.height = vp.height;
@@ -557,6 +788,21 @@ function bindPdfEvents() {
   $('pdfPageInput').onkeydown = e => { if (e.key === 'Enter') $('pdfPageInput').onchange(e); };
   $('pdfPrevPage').onclick = () => gotoPdfPage(pdfState.page - 1);
   $('pdfNextPage').onclick = () => gotoPdfPage(pdfState.page + 1);
+  // 自动翻页：图书不看「上一集/下一集」连播，改为可选速度的自动翻页，到最后一页自动停
+  $('pdfAutoRate').onchange = e => {
+    if (pdfAutoTimer) { clearInterval(pdfAutoTimer); pdfAutoTimer = 0; }
+    const speed = Number(e.target.value); // 1x=4秒/页，2x=2秒/页，4x=1秒/页
+    if (!speed || !pdfState) return;
+    pdfAutoTimer = setInterval(() => {
+      if (!pdfState) { clearInterval(pdfAutoTimer); pdfAutoTimer = 0; return; }
+      if (pdfState.page >= pdfState.doc.numPages) {
+        clearInterval(pdfAutoTimer); pdfAutoTimer = 0;
+        $('pdfAutoRate').value = '0';
+        return;
+      }
+      gotoPdfPage(pdfState.page + 1);
+    }, 4000 / speed);
+  };
   // 缩放：＋/− 步进 25%
   $('pdfZoomIn').onclick = () => {
     pdfState.zoom = Math.min(4, (pdfState.zoom || 1) + 0.25);
