@@ -114,10 +114,15 @@ app.get('/api/libraries', requireAuth, async (req, res) => {
   res.json(libs.map(l => ({ ...l, alive: fs.existsSync(l.path) })));
 });
 
-// Docker 挂载映射：/proc/mounts 里记录着每个 bind mount 的宿主机源路径和容器内挂载点
-// （如「/vol1/1000/视频 /media ...」）。用户填宿主机原生路径时，自动翻译成容器内路径。
-// /proc/mounts 对空格和非 ASCII 字符做 \nnn 八进制转义（空格=\040，「视频」= \350\256\276\351\242\91），
-// 逐字节还原成 UTF-8 原文，否则中文挂载路径永远匹配不上
+// Docker 挂载映射：用户填宿主机原生路径（如 /vol1/1000/视频）时，翻译成容器内挂载点（/media）。
+//
+// ⚠️ 关键教训（2026-12-05）：之前只读 /proc/mounts 的第 1 段当宿主机源路径——那是错的！
+// /proc/mounts 里 bind mount 的源显示为设备名/底层路径，根本不是 compose 里的宿主机路径，
+// 所以中文路径换算从 v1.7 到 v1.9 一直失效，本地 Windows 环境又测不到这个分支。
+// 真正记录宿主机路径的是 /proc/self/mountinfo 第 4 段 root，格式：
+//   ID parent major:minor root mountpoint options - fstype source superoptions
+// 例：... /vol1/1000/视频 /media rw,... - overlay overlay ...
+// 两个文件里的空格和非 ASCII 字符都做 \nnn 八进制转义，逐字节还原成 UTF-8。
 function decodeMountField(s) {
   const bytes = [];
   for (let i = 0; i < s.length; i++) {
@@ -130,31 +135,77 @@ function decodeMountField(s) {
   return Buffer.from(bytes).toString('utf8');
 }
 
+// 收集容器内所有挂载映射 { src 宿主机路径, dst 容器内挂载点 }
+function readMountMap() {
+  const mounts = [];
+  // 主数据源：mountinfo 第 4 段 root = 宿主机路径，第 5 段 = 容器内挂载点
+  try {
+    const raw = fs.readFileSync('/proc/self/mountinfo', 'utf8');
+    for (const line of raw.split('\n')) {
+      const f = line.split(' ').filter(Boolean);
+      // mountinfo 至少有 10 段，第 7 段是独立的 '-' 分隔符
+      const sep = f.indexOf('-');
+      if (f.length < 6 || sep < 5) continue;
+      const src = decodeMountField(f[3]);   // root：宿主机上的源路径
+      const dst = decodeMountField(f[4]);   // mount point：容器内路径
+      if (src.startsWith('/') && dst.startsWith('/')) mounts.push({ src, dst });
+    }
+  } catch (e) {}
+  // 兜底数据源：/proc/mounts 第 1 段（部分环境这里也是宿主机路径）
+  try {
+    const raw = fs.readFileSync('/proc/mounts', 'utf8');
+    for (const line of raw.split('\n')) {
+      const f = line.split(' ').filter(Boolean);
+      if (f.length < 2) continue;
+      const src = decodeMountField(f[0]);
+      const dst = decodeMountField(f[1]);
+      if (src.startsWith('/') && dst.startsWith('/')) mounts.push({ src, dst });
+    }
+  } catch (e) {}
+  // 长源路径优先：挂载有嵌套时（/a 和 /a/b 都挂了），填 /a/b/x 应命中更具体的 /a/b
+  return mounts.sort((a, b) => b.src.length - a.src.length);
+}
+
 function hostToContainer(dir) {
   if (detectEnv() !== 'docker') return null;
-  let raw;
-  try { raw = fs.readFileSync('/proc/mounts', 'utf8'); } catch (e) { return null; }
   const want = path.resolve(String(dir));
-  const mounts = raw.split('\n').map(line => line.split(' ').filter(Boolean))
-    .filter(f => f.length >= 2)
-    .map(f => ({ src: decodeMountField(f[0]), dst: decodeMountField(f[1]) }))
-    .sort((a, b) => a.src.length - b.src.length); // 短源路径优先（最外层挂载）
-  // 完全匹配：填的就是某个挂载的宿主机源路径
-  for (const m of mounts) {
-    try { if (path.resolve(m.src) === want) return m.dst; } catch (e) {}
-  }
-  // 前缀匹配：填的是宿主机挂载目录的子路径
-  for (const m of mounts) {
+  // 路径段级匹配（2026-12-05 用 NAS 容器真实 mountinfo 确诊）：
+  // 飞牛 NAS 上挂载源是 /1000/视频，用户在网页填的是 /vol1/1000/视频——
+  // 字符串前缀对不上，但挂载源的「路径段序列」是用户路径里一段完整的连续子序列。
+  // 按段匹配既能吃掉 /vol1 这类外层前缀，又不会把 视频2 误认成 视频。
+  const wSegs = want.split(path.sep).filter(Boolean);
+  for (const m of readMountMap()) {
     try {
-      const s = path.resolve(m.src);
-      if (want.startsWith(s + path.sep)) {
-        const cand = path.join(m.dst, want.slice(s.length));
-        if (fs.existsSync(cand)) return cand;
+      const sSegs = path.resolve(m.src).split(path.sep).filter(Boolean);
+      if (!sSegs.length) continue;
+      for (let i = 0; i + sSegs.length <= wSegs.length; i++) {
+        if (!sSegs.every((seg, j) => seg === wSegs[i + j])) continue;
+        const tail = wSegs.slice(i + sSegs.length);
+        const cand = tail.length ? path.join(m.dst, ...tail) : m.dst;
+        // 子路径要确认容器内真实存在，避免把不存在的层级翻译进去
+        if (!tail.length || fs.existsSync(cand)) return cand;
       }
     } catch (e) {}
   }
   return null;
 }
+
+// 诊断：容器挂载表原文 + 翻译测试（只读，需登录；排查路径换算问题用）
+app.post('/api/debug/mounts', requireAuth, (req, res) => {
+  if (detectEnv() !== 'docker') return res.json({ env: detectEnv(), note: '非 Docker 环境，无挂载表' });
+  let info = '', mounts = '';
+  try { info = fs.readFileSync('/proc/self/mountinfo', 'utf8'); } catch (e) { info = '读取失败: ' + e.message; }
+  try { mounts = fs.readFileSync('/proc/mounts', 'utf8'); } catch (e) { mounts = '读取失败: ' + e.message; }
+  const test = (req.body && req.body.dir) ? String(req.body.dir) : '/vol1/1000/视频';
+  res.json({
+    env: 'docker',
+    map: readMountMap(),
+    test: test,
+    translated: hostToContainer(test),
+    mountinfoRaw: info,
+    mountsRaw: mounts,
+  });
+});
 
 // 试扫一层：添加路径预览
 app.post('/api/probe', requireAuth, async (req, res) => {
