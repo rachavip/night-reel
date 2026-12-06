@@ -388,7 +388,20 @@ input, textarea, select { font-family: inherit; }
   min-height: 420px; flex-direction: column; align-items: stretch; justify-content: flex-start;
 }
 .view-toolbar { display: flex; justify-content: flex-end; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.view-image { width: 100%; max-height: 70vh; object-fit: contain; padding: 12px; }
+/* 图片查看器：撑满窗口 + 滚轮缩放 + 拖动平移（深色底衬，照片更耐看） */
+.img-viewport {
+  position: relative; flex: 1; overflow: hidden;
+  background: #141416; cursor: grab; user-select: none;
+  min-height: 380px;
+}
+.img-viewport.grabbing { cursor: grabbing; }
+.img-viewport img {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: none; max-height: none;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, .5);
+}
+.zoom-label { font-size: 12px; color: var(--muted); margin-right: 8px; align-self: center; }
 .view-doc { width: 100%; height: 62vh; border: 0; }
 .view-text { white-space: pre-wrap; word-break: break-word; padding: 20px; font-size: 14px; line-height: 1.8; }
 .doc-view { padding: 20px; color: var(--text); }

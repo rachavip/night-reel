@@ -17,6 +17,22 @@ const PORT = process.env.PORT || 8422;
 app.use(express.json({ limit: '8mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+// 访问即自检：服务 7×24 常驻，「程序启动」可能几个月碰不上一次，
+// 所以媒体库校正不能只挂在启动上——改成有人访问接口时顺手查一遍。
+// 节流：60 秒最多跑一次，代价只有毫秒级的挂载表读取，用户无感。
+let lastAnchorAt = 0;
+app.use('/api', async (req, res, next) => {
+  try {
+    if (Date.now() - lastAnchorAt > 60000) {
+      lastAnchorAt = Date.now();
+      await reanchorLibs();
+    }
+  } catch (e) {
+    console.error('[访问自检] 失败（不影响本次请求）:', e && e.message || e);
+  }
+  next();
+});
+
 store.init().catch(e => console.error('data init failed:', e));
 
 // 版本（附带运行环境，前端按环境显示不同的路径提示）
@@ -506,6 +522,39 @@ async function buildWorkMap() {
   return map;
 }
 
+// ── 媒体库自动收紧（挂载变更自愈，访问时触发）──
+// 库记录存的是容器内路径，而容器路径的含义取决于当次挂载表：
+// 挂载从 /vol1/1000/视频 扩大到 /vol1/1000 时，老记录里的 /media 会从
+// 「视频文件夹」静默膨胀成「整个文件根目录」，主页就会冒出用户从没添加过的文件夹。
+// 对策：添加库时记录了 displayPath（用户当初填的真实宿主机路径），它不随挂载变——
+// 每次有人访问（见上方 60 秒节流的中间件）就按当前挂载表重新翻译 displayPath，
+// 和库里存的不一致就收紧回去。库永远锚定用户亲手添加的那个文件夹，用户无感知。
+async function reanchorLibs() {
+  if (detectEnv() !== 'docker') return;
+  try {
+    const libs = await store.getLibraries();
+    let changed = false;
+    for (const lib of libs) {
+      if (!lib.displayPath) continue; // 没记原始路径的老数据无从校正，保持原样
+      const mapped = hostToContainer(lib.displayPath);
+      if (mapped && store.normPath(mapped) !== store.normPath(lib.path)) {
+        console.log(`[启动自检] 媒体库「${lib.name}」随挂载变更从 ${lib.path} 收紧回 ${mapped}`);
+        lib.path = mapped;
+        lib.id = store.keyOf(mapped);
+        changed = true;
+      }
+    }
+    if (changed) {
+      // 收紧后顺手做一次去嵌套（万一收紧出的路径躺在别的库里）
+      const { kept, dropped } = store.dedupeLibs(libs);
+      await store.setLibraries(dropped.length ? kept : libs);
+    }
+  } catch (e) {
+    console.error('[启动自检] 媒体库收紧失败（不影响启动）:', e.message);
+  }
+}
+
 app.listen(PORT, () => {
   console.log(`夜映 NightReel 已启动: http://localhost:${PORT}`);
+  reanchorLibs(); // 启动时先查一遍；之后由访问中间件按节流持续自检
 });

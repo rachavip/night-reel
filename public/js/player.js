@@ -88,8 +88,11 @@ async function load() {
     renderIntro(r.work.intro || '');
     renderEpList();
     $('epCount').textContent = `${entries.length} 条`;
-    // 默认选第一个非空条目
-    const idx = entries.findIndex(e => !e.empty);
+    // 默认选第一个非空条目；网址带 &ep=N 时直接打开第 N 条（0 起，深链/分享用）
+    const epParam = Number(new URLSearchParams(location.search).get('ep'));
+    const idx = (Number.isInteger(epParam) && epParam >= 0 && epParam < entries.length && !entries[epParam].empty)
+      ? epParam
+      : entries.findIndex(e => !e.empty);
     if (idx >= 0) await selectEntry(idx);
   } catch (e) {
     toast('加载失败：' + e.message);
@@ -529,9 +532,7 @@ function bindMediaControls(isAudio, auto = false) {
   $('popAspectWrap').hidden = isAudio; // 视频比例只对有画面的视频有意义
   $('playerBox').classList.toggle('audio-mode', isAudio);
   $('rowMirror').hidden = isAudio; // 镜像只对有画面的视频有意义
-  // 左上角标题条：作品名 · 当前分集（B 站式随控制条出现）
-  const ep = tabs[curTab];
-  $('topTitle').textContent = `${$('workTitle').textContent}${ep ? ' · ' + (ep.title || ep.name) : ''}`;
+  // 左上角标题条：作品名 · 当前分集（所有类型共用；真正的赋值在 showTab 开头统一做）
   player.loop = loopOne;
   applyMirror();
   applyAspect();
@@ -605,6 +606,8 @@ function bindMediaControls(isAudio, auto = false) {
 
 async function showTab(i, opts = {}) {
   const t = tabs[i];
+  // 左上角标题条：作品名 · 当前分集（视频/音频/图片/图书统一在这里刷新）
+  $('topTitle').textContent = `${$('workTitle').textContent}${t ? ' · ' + (t.title || t.name) : ''}`;
   if (!t) return;
   const stage = $('stage');
   stopPlayer();
@@ -642,14 +645,19 @@ async function showTab(i, opts = {}) {
       }
     });
   } else if (t.type === 'image') {
-    // 图片：白色查看区，自适应 + 放大
+    // 图片：撑满窗口的看图器（滚轮缩放 / 拖动平移 / 双击复位），不再缩成一小条
     stage.classList.add('stage-view');
     const src = `/api/media?path=${encodeURIComponent(t.path)}`;
     stage.innerHTML = `
-      <div class="view-toolbar"><button class="btn btn-sm" id="zoomImg">放大查看</button></div>
-      <img class="view-image" src="${src}" alt="${esc(t.title)}" data-src="${src}">`;
+      <div class="view-toolbar">
+        <span class="zoom-label" id="imgZoomLabel">适应</span>
+        <button class="btn btn-sm" id="imgZoomReset" title="回到撑满窗口">适应窗口</button>
+      </div>
+      <div class="img-viewport" id="imgViewport">
+        <img id="viewImage" src="${src}" alt="${esc(t.title)}">
+      </div>`;
     $('controls').hidden = true;
-    $('zoomImg').onclick = () => openLightbox(src, 'image');
+    initImgViewer();
   } else if (t.type === 'book') {
     // 图书：白色阅读区，PDF iframe / 文本，可放大
     stage.classList.add('stage-view');
@@ -712,6 +720,58 @@ async function showTab(i, opts = {}) {
       </div></div>`;
     $('controls').hidden = true;
   }
+}
+
+// 图片查看器：打开即撑满窗口（完整可见的前提下放到最大），
+// 滚轮无级缩放（以光标为锚点，范围 0.1x~15x）、按住拖动平移、双击复位
+function initImgViewer() {
+  const vp = $('imgViewport'), img = $('viewImage'), label = $('imgZoomLabel');
+  if (!vp || !img) return;
+  let z = 1, ox = 0, oy = 0, baseW = 0;   // z 缩放倍率（1=适应窗口），ox/oy 平移偏移
+  const apply = () => {
+    img.style.width = (baseW * z) + 'px';
+    img.style.transform = `translate(calc(-50% + ${ox}px), calc(-50% + ${oy}px))`;
+    label.textContent = Math.round(z * 100) + '%';
+  };
+  const fitWindow = () => {
+    if (!img.naturalWidth) return;
+    const fit = Math.min(vp.clientWidth / img.naturalWidth, vp.clientHeight / img.naturalHeight);
+    baseW = img.naturalWidth * fit;
+    z = 1; ox = oy = 0;
+    apply();
+  };
+  img.onload = fitWindow;
+  img.onerror = () => { label.textContent = '加载失败'; };
+  // 滚轮缩放：保持光标下的画面内容不动（以光标为锚点缩放）
+  vp.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = vp.getBoundingClientRect();
+    const cx = e.clientX - r.left - r.width / 2;   // 光标相对窗口中心的偏移
+    const cy = e.clientY - r.top - r.height / 2;
+    const nz = Math.min(15, Math.max(0.1, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    const k = nz / z;
+    ox = (ox - cx) * k + cx;
+    oy = (oy - cy) * k + cy;
+    z = nz;
+    apply();
+  }, { passive: false });
+  // 按住拖动平移
+  let drag = null;
+  vp.addEventListener('mousedown', e => {
+    e.preventDefault();
+    drag = { x: e.clientX - ox, y: e.clientY - oy };
+    vp.classList.add('grabbing');
+  });
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    ox = e.clientX - drag.x; oy = e.clientY - drag.y; apply();
+  });
+  window.addEventListener('mouseup', () => { drag = null; vp.classList.remove('grabbing'); });
+  // 双击复位到适应窗口
+  vp.addEventListener('dblclick', e => { e.preventDefault(); fitWindow(); });
+  $('imgZoomReset').onclick = () => fitWindow();
+  // 窗口尺寸变化时若还在适应档，重新撑满
+  window.addEventListener('resize', () => { if (Math.abs(z - 1) < 0.001) fitWindow(); });
 }
 
 // 放大查看：图片 / PDF / 文本 全屏浮层
