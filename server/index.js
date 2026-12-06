@@ -7,6 +7,10 @@ const scan = require('./scan');
 const store = require('./store');
 const coverMod = require('./cover');
 
+// 全局兜底：偶发的文件占用（杀毒软件瞬时锁定）等异步错误只记日志，不炸进程
+process.on('unhandledRejection', e => console.error('[unhandled]', e && e.message || e));
+process.on('uncaughtException', e => console.error('[uncaught]', e && e.message || e));
+
 const app = express();
 const PORT = process.env.PORT || 8422;
 

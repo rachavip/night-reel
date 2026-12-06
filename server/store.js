@@ -55,22 +55,16 @@ async function readJson(file, fallback) {
 }
 async function writeJson(file, obj) {
   const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8');
-  // Windows 下 rename 可能报两类瞬时错误，都重试而不是崩进程：
-  // EPERM/EACCES = 目标文件被杀毒软件/别的句柄短暂占用
-  // ENOENT       = tmp 文件被杀毒扫描后短暂吞掉，重写 tmp 再试
+  // Windows 下「写临时文件」和「改名替换」都可能被杀毒软件/别的句柄短暂占用，
+  // 两步都放进同一个重试循环，耗尽 4 次（递增等待）才向上抛，避免瞬时 EPERM 崩进程
   for (let tries = 0; ; tries++) {
     try {
+      await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8');
       await fsp.rename(tmp, file);
       return;
     } catch (e) {
-      if ((e.code === 'EPERM' || e.code === 'EACCES') && tries < 4) {
+      if ((e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'ENOENT') && tries < 4) {
         await new Promise(r => setTimeout(r, 100 * (tries + 1)));
-        continue;
-      }
-      if (e.code === 'ENOENT' && tries < 4) {
-        await new Promise(r => setTimeout(r, 100 * (tries + 1)));
-        try { await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8'); } catch (_) {}
         continue;
       }
       throw e;

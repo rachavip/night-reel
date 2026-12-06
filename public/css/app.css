@@ -355,21 +355,32 @@ input, textarea, select { font-family: inherit; }
 .stage .placeholder { color: #9ca3af; text-align: center; }
 .stage .placeholder .big { font-size: 40px; margin-bottom: 8px; }
 
-/* 音频播放器界面：浅色卡片，不用黑框 */
+/* 音频播放器界面：极矮卡片，标题在窗口内水平垂直居中（flex），下面接控制条 */
 .stage.stage-audio {
   background: var(--surface); border: 1px solid var(--border); aspect-ratio: auto;
-  padding: 24px; min-height: 260px;
-}
-.audio-card { display: flex; flex-direction: column; align-items: center; gap: 16px; width: 100%; }
-.audio-cover .cover-art {
-  width: 140px; height: 140px; border-radius: 12px;
-  background: linear-gradient(135deg, #ffb347, #ff8c00);
+  padding: 6px 16px; min-height: 0;
   display: flex; align-items: center; justify-content: center;
-  font-size: 56px; color: #fff; box-shadow: var(--shadow);
 }
-.audio-info { text-align: center; }
-.audio-name { font-size: 18px; font-weight: 600; }
-.audio-file { font-size: 12px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+.audio-title {
+  font-size: 17px; font-weight: 600; color: var(--text); line-height: 24px;
+  max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden;
+  text-align: center;
+}
+/* 标题超宽跑马灯：先显示开头停一拍 → 向左滚到结尾露出 → 停一拍 → 回到开头循环；全程无空屏 */
+.audio-title.scrolling { text-align: left; }
+.audio-title.scrolling .marquee-inner {
+  display: inline-block;
+  animation: audioMarquee linear infinite;
+}
+@keyframes audioMarquee {
+  0%, 15%   { transform: translateX(0); }
+  85%, 100% { transform: translateX(var(--dist, -100px)); }
+}
+.player-box.audio-mode .topbar-title { display: none; }  /* 音频标题在窗口内，左上角标题条不用 */
+.player-box.audio-mode .ctrl-top { height: 8px; margin: 0 0 -1px; }
+.player-box.audio-mode .ctrl-row { padding: 2px 12px 4px; }
+.player-box.audio-mode .ctrl-icon { width: 30px; height: 30px; padding: 6px; }
+.player-box.audio-mode .time-label { font-size: 11px; margin: 0 4px; }
 
 /* 图片 / 图书 / 网页 查看区：白色，可放大 */
 .stage.stage-view {
@@ -474,16 +485,16 @@ input, textarea, select { font-family: inherit; }
 .vol-pop[hidden] { display: none; }
 .vol-num { font-size: 12px; color: #fff; font-variant-numeric: tabular-nums; }
 .vol-track {
-  width: 6px; height: 110px; background: rgba(255, 255, 255, .28);
-  border-radius: 3px; position: relative; cursor: pointer;
+  width: 4px; height: 110px; background: rgba(255, 255, 255, .28);
+  border-radius: 2px; position: relative; cursor: pointer;
 }
 .vol-fill {
   position: absolute; left: 0; right: 0; bottom: 0; height: 100%;
-  background: #fb7299; border-radius: 3px;
+  background: #00aeec; border-radius: 2px;
 }
 .vol-fill .vol-knob {
   position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%);
-  width: 14px; height: 14px; border-radius: 50%; background: #fb7299;
+  width: 12px; height: 12px; border-radius: 50%; background: #00aeec;
 }
 /* 设置菜单（沿用镜像/循环/自动开播，样式对齐 B 站弹出层） */
 .ctrl-settings { position: relative; }
@@ -515,6 +526,63 @@ input, textarea, select { font-family: inherit; }
   border-top: 1px solid rgba(255, 255, 255, .12);
 }
 .pop-more:hover { color: #fff; }
+/* 视频比例四选一/三选一（⚙ 弹层与大面板共用，选中=蓝底白字） */
+.pop-aspect { display: flex; flex-direction: column; gap: 6px; }
+.pop-aspect[hidden] { display: none; } /* flex 盖 hidden 老坑，必须显式 */
+.pop-label { color: #999; }
+.aspect-opts { display: flex; gap: 6px; }
+.aspect-opts button {
+  flex: 1; border: none; border-radius: 4px; padding: 4px 0; cursor: pointer;
+  background: rgba(255, 255, 255, .12); color: #ccc; font-size: 12px;
+}
+.aspect-opts button:hover { color: #fff; }
+.aspect-opts button.cur { background: #00aeec; color: #fff; }
+/* 视频比例应用：JS 精确计算 video 框尺寸（见 player.js applyAspect），CSS 不再干预 */
+/* 更多播放设置大面板（参照用户提供的截图版式：分组灰字标题 + 蓝色选中胶囊） */
+.playset-mask {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 300;
+  display: flex; align-items: center; justify-content: center;
+}
+.playset-mask[hidden] { display: none; }
+.playset {
+  width: 380px; max-width: 92vw; max-height: 86vh; overflow: auto;
+  background: #1c1c21; border: 1px solid rgba(255, 255, 255, .12); border-radius: 12px;
+  padding: 16px 18px 18px; color: #ddd; font-size: 13px;
+}
+.ps-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 4px;
+}
+.ps-close { background: none; border: none; color: #999; font-size: 14px; cursor: pointer; }
+.ps-close:hover { color: #fff; }
+.ps-sec { color: #999; font-size: 12px; margin: 12px 0 8px; }
+.ps-opts { display: flex; gap: 10px; }
+.ps-opts button {
+  flex: 1; height: 34px; border: none; border-radius: 6px; cursor: pointer;
+  background: rgba(255, 255, 255, .12); color: #ccc; font-size: 13px;
+}
+.ps-opts button:hover { color: #fff; }
+.ps-opts button.cur { background: #00aeec; color: #fff; }
+.ps-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; }
+/* 关灯模式：页面除播放器外变暗，鼠标移上临时恢复 */
+body.lamp-off { background: #000; }
+body.lamp-off .topbar, body.lamp-off .work-title, body.lamp-off .work-path,
+body.lamp-off .intro-box, body.lamp-off .notes-box, body.lamp-off .tab-bar,
+body.lamp-off .ep-panel {
+  opacity: .18; transition: opacity .3s;
+}
+body.lamp-off .topbar:hover, body.lamp-off .intro-box:hover,
+body.lamp-off .notes-box:hover, body.lamp-off .tab-bar:hover,
+body.lamp-off .ep-panel:hover { opacity: 1; }
+/* 宽屏（网页全屏）：隐藏页面其余区块，播放器铺满整个浏览器窗口 */
+body.wide .topbar, body.wide .work-title, body.wide .work-path,
+body.wide .intro-box, body.wide .notes-box, body.wide .tab-bar,
+body.wide .ep-panel { display: none; }
+body.wide .container { max-width: none; padding: 0; }
+body.wide .player-layout { display: block; }
+body.wide section { width: 100%; }
+body.wide .player-box { position: fixed; inset: 0; z-index: 250; }
+body.wide .stage { aspect-ratio: auto; height: 100%; border-radius: 0; }
 /* 左上角标题条：鼠标动随控制条一起出现 */
 .topbar-title {
   position: absolute; top: 0; left: 0; right: 0; z-index: 4;
@@ -554,8 +622,6 @@ input, textarea, select { font-family: inherit; }
   position: static; opacity: 1; pointer-events: auto;
   background: #18181b; border-radius: 0 0 8px 8px;
 }
-.player-box.audio-mode .ctrl-top { display: none; }  /* 音频卡片自带视觉，进度细条融合不佳，隐藏 */
-.player-box.audio-mode .topbar-title { display: none; }
 /* ⚠️ display:flex/hidden 冲突老坑：图书/图片打开时必须真隐藏 */
 .controls[hidden] { display: none; }
 .controls input[type=range] { accent-color: var(--accent); }

@@ -78,23 +78,34 @@
                 <svg id="icMute" viewBox="0 0 24 24" hidden><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
               </button>
             </div>
+            <button class="ctrl-icon" id="pipBtn" title="画中画">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11.5" y="11" width="7.5" height="5.5" rx="1" fill="currentColor"/></svg>
+            </button>
+            <button class="ctrl-icon" id="wideBtn" title="宽屏（W）">
+              <svg viewBox="0 0 24 24"><path d="M9.5 4H4v5.5M14.5 4H20v5.5M9.5 20H4v-5.5M14.5 20H20v-5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 10h4v4h-4z" fill="currentColor"/></svg>
+            </button>
+            <button class="ctrl-icon" id="fullBtn" title="全屏（F / 双击画面）">
+              <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            </button>
             <div class="ctrl-pop-wrap ctrl-settings">
               <button class="ctrl-icon" id="ctrlGear" title="播放设置">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6M5.9 5.9l1.8 1.8M16.3 16.3l1.8 1.8M18.1 5.9l-1.8 1.8M7.7 16.3l-1.8 1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
               </button>
               <div class="settings-pop" id="settingsPop" hidden>
                 <label class="pop-row" id="rowMirror">镜像画面 <button class="pop-switch" id="tglMirror" aria-label="镜像画面"></button></label>
                 <label class="pop-row">单集循环 <button class="pop-switch" id="tglLoop" aria-label="单集循环"></button></label>
                 <label class="pop-row">自动开播 <button class="pop-switch on" id="tglAutoplay" aria-label="自动开播"></button></label>
+                <div class="pop-aspect" id="popAspectWrap">
+                  <div class="pop-label">视频比例</div>
+                  <div class="aspect-opts" id="aspectOpts">
+                    <button data-aspect="auto" class="cur">自动</button>
+                    <button data-aspect="4:3">4:3</button>
+                    <button data-aspect="16:9">16:9</button>
+                  </div>
+                </div>
                 <button class="pop-more" id="popMore">更多播放设置 ›</button>
               </div>
             </div>
-            <button class="ctrl-icon" id="pipBtn" title="画中画">
-              <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11.5" y="11" width="7.5" height="5.5" rx="1" fill="currentColor"/></svg>
-            </button>
-            <button class="ctrl-icon" id="fullBtn" title="全屏（F / 双击画面）">
-              <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-            </button>
           </div>
         </div>
       </div>
@@ -125,6 +136,28 @@
     </aside>
   </div>
 </main>
+
+<div class="playset-mask" id="playSetMask" hidden>
+  <div class="playset" role="dialog" aria-label="更多播放设置">
+    <div class="ps-head">播放设置 <button class="ps-close" id="psClose" title="关闭">✕</button></div>
+    <div class="ps-sec">播放方式</div>
+    <div class="ps-opts" id="psPlayMode">
+      <button data-mode="auto" class="cur">自动切集</button>
+      <button data-mode="pause">播完暂停</button>
+    </div>
+    <div class="ps-sec">视频比例</div>
+    <div class="ps-opts" id="psAspect">
+      <button data-aspect="auto" class="cur">自动</button>
+      <button data-aspect="4:3">4:3</button>
+      <button data-aspect="16:9">16:9</button>
+    </div>
+    <div class="ps-sec">画面</div>
+    <div class="ps-row">镜像画面 <button class="pop-switch" id="psMirror" aria-label="镜像画面"></button></div>
+    <div class="ps-row">单集循环 <button class="pop-switch" id="psLoop" aria-label="单集循环"></button></div>
+    <div class="ps-sec">其他设置</div>
+    <div class="ps-row">关灯模式 <button class="pop-switch" id="psLamp" aria-label="关灯模式"></button></div>
+  </div>
+</div>
 
 <div class="toast" id="toast"></div>
 <script src="/vendor/pdf.min.js"></script>

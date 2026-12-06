@@ -46,9 +46,9 @@ function naturalCompare(a, b) {
   return a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
 }
 
-// 短标题：去掉编号前缀和扩展名，截到 max 字符
+// 清理标题：去掉编号前缀和扩展名，**不截断**——完整文件名必须保留（2026-12-06 用户明确）
 // 显示规范化：全角斜杠／在中文字体里渲染成突兀的长斜线，统一显示为半角 /
-function shortTitle(name, max = 28) {
+function shortTitle(name) {
   let s = name.replace(/\.[^.]+$/, '');
   s = s.replace(/^\d+[\s._-]+/, '');
   s = s.replace(/^day\s*\d+[\s._-]*/i, '');
@@ -56,7 +56,7 @@ function shortTitle(name, max = 28) {
   s = s.replace(/\uFF0F/g, '/');
   s = s.trim();
   if (!s) s = name.replace(/\.[^.]+$/, '').replace(/\uFF0F/g, '/');
-  return s.length > max ? s.slice(0, max) + '…' : s;
+  return s;
 }
 
 async function safeReaddir(dir) {

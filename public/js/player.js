@@ -12,6 +12,8 @@ let lastPosition = 0;
 let mirrorOn = false;     // 镜像画面（左右翻转）
 let loopOne = false;      // 单集循环
 let autoPlayOn = true;    // 自动开播
+let aspectMode = 'auto';  // 视频比例：auto / 4:3 / 16:9
+let lampOff = false;      // 关灯模式
 let chainPlay = false;    // 连播链上的自动切换，不受「自动开播」限制
 
 const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', archive: '压缩包', mixed: '混合', empty: '空', folder: '文件夹' };
@@ -225,16 +227,17 @@ function showHint(text, side) {
   clearTimeout(showHint._t);
   showHint._t = setTimeout(() => { el.hidden = true; }, 800);
 }
-// 单击画面=播放/暂停；双击左 1/3=快退 5s、右 1/3=快进 5s、中间=全屏（B 站手势）
+// 单击画面=播放/暂停；双击左 1/3=快退 5s、右 1/3=快进 5s、中间=全屏（B 站手势；音频同样生效）
 (() => {
   let clickTimer = 0;
+  const isMedia = () => player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO');
   $('stage').addEventListener('click', () => {
-    if (!player || player.tagName !== 'VIDEO') return;
+    if (!isMedia()) return;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(() => $('playBtn').click(), 240);
   });
   $('stage').addEventListener('dblclick', e => {
-    if (!player || player.tagName !== 'VIDEO') return;
+    if (!isMedia()) return;
     clearTimeout(clickTimer);
     e.preventDefault();
     const r = $('stage').getBoundingClientRect();
@@ -284,13 +287,49 @@ document.addEventListener('keydown', e => {
     case 'KeyF':
       if (!$('fullBtn').hidden) $('fullBtn').onclick();
       break;
+    case 'KeyW':
+      toggleWide();
+      break;
   }
 });
 
-// ── 播放设置菜单：镜像画面 / 单集循环 / 自动开播 ──
+// ── 播放设置菜单：镜像画面 / 单集循环 / 自动开播 / 视频比例 / 更多播放设置面板 ──
 function applyMirror() {
   if (!player || player.tagName !== 'VIDEO') return;
   player.style.transform = mirrorOn ? 'scaleX(-1)' : '';
+}
+function applyAspect() {
+  if (!player || player.tagName !== 'VIDEO') return;
+  const stage = $('stage');
+  const sw = stage.clientWidth, sh = stage.clientHeight;
+  if (aspectMode === '16:9') {
+    // 强制 16:9：取容器内最大 16:9 框，内容拉伸填满（对齐 B 站「强制比例」语义）
+    const w = Math.min(sw, sh * 16 / 9), h = w * 9 / 16;
+    player.style.width = w + 'px'; player.style.height = h + 'px'; player.style.objectFit = 'fill';
+  } else if (aspectMode === '4:3') {
+    // 强制 4:3：取容器内最大 4:3 框
+    const h = Math.min(sh, sw * 3 / 4), w = h * 4 / 3;
+    player.style.width = w + 'px'; player.style.height = h + 'px'; player.style.objectFit = 'fill';
+  } else {
+    // 自动：按视频原始比例，不足处留黑边
+    player.style.width = '100%'; player.style.height = '100%'; player.style.objectFit = 'contain';
+  }
+}
+window.addEventListener('resize', () => { if (player) applyAspect(); });
+// 所有设置 UI 双向同步：⚙ 小弹层 + 大面板一起刷
+function syncSetUI() {
+  $('tglMirror').classList.toggle('on', mirrorOn);
+  $('tglLoop').classList.toggle('on', loopOne);
+  $('tglAutoplay').classList.toggle('on', autoPlayOn);
+  $('psMirror').classList.toggle('on', mirrorOn);
+  $('psLoop').classList.toggle('on', loopOne);
+  $('psLamp').classList.toggle('on', lampOff);
+  document.body.classList.toggle('lamp-off', lampOff);
+  $('psPlayMode').querySelectorAll('button').forEach(b =>
+    b.classList.toggle('cur', (b.dataset.mode === 'auto') === autoPlayOn));
+  ['aspectOpts', 'psAspect'].forEach(id =>
+    $(id).querySelectorAll('button').forEach(b =>
+      b.classList.toggle('cur', b.dataset.aspect === aspectMode)));
 }
 $('ctrlGear').onclick = e => {
   e.stopPropagation();
@@ -301,19 +340,50 @@ document.addEventListener('click', e => {
 });
 $('tglMirror').onclick = () => {
   mirrorOn = !mirrorOn;
-  $('tglMirror').classList.toggle('on', mirrorOn);
   applyMirror();
+  syncSetUI();
 };
 $('tglLoop').onclick = () => {
   loopOne = !loopOne;
   if (player) player.loop = loopOne;
-  $('tglLoop').classList.toggle('on', loopOne);
+  syncSetUI();
 };
 $('tglAutoplay').onclick = () => {
   autoPlayOn = !autoPlayOn;
-  $('tglAutoplay').classList.toggle('on', autoPlayOn);
+  syncSetUI();
 };
-$('popMore').onclick = () => { $('settingsPop').hidden = true; toast('更多播放设置敬请期待'); };
+// 视频比例：⚙ 弹层与大面板两组按钮共用逻辑
+$('aspectOpts').querySelectorAll('button').forEach(b => {
+  b.onclick = e => { e.stopPropagation(); aspectMode = b.dataset.aspect; applyAspect(); syncSetUI(); };
+});
+$('psAspect').querySelectorAll('button').forEach(b => {
+  b.onclick = () => { aspectMode = b.dataset.aspect; applyAspect(); syncSetUI(); };
+});
+// 播放方式（大面板）：自动切集 / 播完暂停
+$('psPlayMode').querySelectorAll('button').forEach(b => {
+  b.onclick = () => { autoPlayOn = b.dataset.mode === 'auto'; syncSetUI(); };
+});
+// 大面板开关与 ⚙ 小弹层开关状态互通
+$('psMirror').onclick = () => { mirrorOn = !mirrorOn; applyMirror(); syncSetUI(); };
+$('psLoop').onclick = () => { loopOne = !loopOne; if (player) player.loop = loopOne; syncSetUI(); };
+$('psLamp').onclick = () => { lampOff = !lampOff; syncSetUI(); };
+// 更多播放设置面板开合：点遮罩/关闭按钮退出
+$('popMore').onclick = () => { $('settingsPop').hidden = true; syncSetUI(); $('playSetMask').hidden = false; };
+$('psClose').onclick = () => { $('playSetMask').hidden = true; };
+$('playSetMask').onclick = e => { if (e.target === e.currentTarget) $('playSetMask').hidden = true; };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (!$('playSetMask').hidden) $('playSetMask').hidden = true;
+    else if (document.body.classList.contains('wide')) document.body.classList.remove('wide');
+  }
+});
+$('wideBtn').onclick = toggleWide;
+
+// ── 宽屏（网页全屏）：播放器铺满浏览器窗口，Esc 退出 ──
+function toggleWide() {
+  document.body.classList.toggle('wide');
+  if (document.body.classList.contains('wide')) toast('宽屏模式，按 Esc 退出');
+}
 
 // ── 音量 UI 同步：竖条高度 + 顶部数字 + 喇叭/静音图标 ──
 function syncVolumeUI() {
@@ -455,6 +525,8 @@ function bindMediaControls(isAudio, auto = false) {
   // 音频用不上画中画/全屏，直接隐藏；音频无画面可遮，控制条回到画面下方常态显示
   $('pipBtn').hidden = isAudio;
   $('fullBtn').hidden = isAudio;
+  $('wideBtn').hidden = isAudio;      // 宽屏铺满对纯音频没有画面意义，隐藏
+  $('popAspectWrap').hidden = isAudio; // 视频比例只对有画面的视频有意义
   $('playerBox').classList.toggle('audio-mode', isAudio);
   $('rowMirror').hidden = isAudio; // 镜像只对有画面的视频有意义
   // 左上角标题条：作品名 · 当前分集（B 站式随控制条出现）
@@ -462,6 +534,7 @@ function bindMediaControls(isAudio, auto = false) {
   $('topTitle').textContent = `${$('workTitle').textContent}${ep ? ' · ' + (ep.title || ep.name) : ''}`;
   player.loop = loopOne;
   applyMirror();
+  applyAspect();
   showControls();
   player.onloadedmetadata = async () => {
     const p = await api(`/api/progress?work=${encodeURIComponent(key)}&ep=${encodeURIComponent(epKey(curEntry()))}`);
@@ -547,20 +620,27 @@ async function showTab(i, opts = {}) {
     $('controls').hidden = false;
     bindMediaControls(false, !!opts.auto);
   } else if (t.type === 'audio') {
-    // 音频：浅色卡片，封面 + 标题，不用黑框；文件名与画中画/全屏都不显示
+    // 音频：极矮窗口——标题在窗口内弹性居中 + 贴顶进度条 + 控制条，与视频功能一致
     stage.classList.add('stage-audio');
-    stage.innerHTML = `
-      <div class="audio-card">
-        <div class="audio-cover"><div class="cover-art">♪</div></div>
-        <div class="audio-info">
-          <div class="audio-name">${esc(t.title || t.name)}</div>
-        </div>
-        <audio id="mediaPlayer" style="width:100%"></audio>
-      </div>`;
+    stage.innerHTML = `<div class="audio-title" id="audioTitle"><span class="marquee-inner">${esc(t.title || t.name)}</span></div>
+      <audio id="mediaPlayer" style="width:100%"></audio>`;
     player = $('mediaPlayer');
     player.src = `/api/media?path=${encodeURIComponent(t.path)}`;
     $('controls').hidden = false;
     bindMediaControls(true, !!opts.auto);
+    // 标题超宽 → 开启跑马灯：开头停一拍 → 滚到露出结尾 → 停一拍 → 回开头，速度按文字长度定
+    requestAnimationFrame(() => {
+      const el = $('audioTitle'), inner = el && el.querySelector('.marquee-inner');
+      if (!el || !inner) return;
+      // 用内层文字的实际宽度和可视区比较（比 scrollWidth 可靠：flex 子项可能被撑开）
+      const over = inner.offsetWidth - el.clientWidth;
+      if (over > 0) {
+        el.classList.add('scrolling');
+        el.style.setProperty('--dist', -over + 'px');           // 左移量 = 超出部分，滚完刚好露出结尾
+        const rollTime = Math.max(6, Math.round(over / 40));    // 滚动段时长：速度约 40px/s
+        inner.style.animationDuration = (rollTime + 4) + 's';   // 前后各停约 2 秒（占动画 15%）
+      }
+    });
   } else if (t.type === 'image') {
     // 图片：白色查看区，自适应 + 放大
     stage.classList.add('stage-view');
