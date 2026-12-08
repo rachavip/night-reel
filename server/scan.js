@@ -8,13 +8,18 @@ const EXT = {
   video: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'ts', 'rmvb', 'mpg', 'mpeg', '3gp', 'vob'],
   audio: ['mp3', 'm4a', 'aac', 'flac', 'wav', 'ape', 'wma', 'ogg', 'opus', 'alac', 'aiff', 'mid'],
   image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'tif', 'tiff', 'heic'],
-  book:  ['pdf', 'epub', 'mobi', 'azw3', 'txt', 'docx', 'doc', 'md', 'rtf', 'djvu'],
+  book:  ['pdf', 'epub', 'mobi', 'azw3', 'txt', 'md', 'djvu'],
+  // 文档笔记类：Office 全家桶 + csv/tsv。docx/pptx/xlsx 系列网页端可渲染；
+  // doc/ppt/xls 老格式渲染质量差或无法解析，走「本地程序打开」兜底
+  doc:   ['docx', 'docm', 'dotx', 'dotm', 'doc', 'rtf',
+          'pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'ppam', 'ppt',
+          'xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'xls', 'xlt', 'csv', 'tsv'],
   web:   ['html', 'htm', 'url', 'mhtml'],
   archive: ['zip', 'rar', '7z'],
 };
 const EXT_MAP = {};
 for (const [t, list] of Object.entries(EXT)) for (const e of list) EXT_MAP[e] = t;
-const MEDIA_TYPES = new Set(['video', 'audio', 'image', 'book', 'web', 'archive']);
+const MEDIA_TYPES = new Set(['video', 'audio', 'image', 'book', 'doc', 'web', 'archive']);
 const COVER_NAMES = ['cover.jpg', 'cover.jpeg', 'cover.png', 'poster.jpg', 'poster.png', 'folder.jpg', 'folder.png'];
 
 function typeOf(name) {

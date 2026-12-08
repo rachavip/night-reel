@@ -40,6 +40,7 @@
           <div class="placeholder"><div class="big">▶</div><div>选择一个分集开始播放</div></div>
         </div>
         <div class="topbar-title" id="topTitle"></div>
+        <button class="copy-link-btn" id="copyLinkBtn" title="复制当前集的分享链接（局域网短链）">复制链接</button>
         <div class="ctrl-feedback" id="ctrlFeedback" hidden></div>
         <div class="ctrl-hint" id="ctrlHint" hidden></div>
         <div class="controls" id="controls" hidden>
@@ -108,6 +109,18 @@
             </div>
           </div>
         </div>
+      </div>
+      <!-- 本地播放器联动：版式照 OpenList 播放页（上排「可切换视频的下拉框 + 自动下一页」，下排居中图标 + 箭头） -->
+      <div class="local-players" id="localPlayers" hidden>
+        <div class="lp-head">
+          <select class="lp-select" id="lpSelect" aria-label="选择视频"></select>
+          <label class="lp-autonext"><span>自动下一页</span><button class="lp-switch" id="lpAutoNext" aria-label="自动下一页"></button></label>
+        </div>
+        <div class="lp-icons" id="lpIcons"></div>
+      </div>
+      <div class="lp-fallback" id="lpFallback" hidden>
+        <div class="lp-fb-head"><span id="lpFbTitle">没反应？</span><button class="lp-fb-close" id="lpFbClose" title="收起">✕</button></div>
+        <div class="lp-fb-desc" id="lpFbDesc"></div>
       </div>
       <div class="tab-bar" id="tabBar"></div>
 

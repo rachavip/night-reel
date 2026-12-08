@@ -392,7 +392,7 @@ input, textarea, select { font-family: inherit; }
 .img-viewport {
   position: relative; flex: 1; overflow: hidden;
   background: #141416; cursor: grab; user-select: none;
-  min-height: 380px;
+  min-height: 62vh;
 }
 .img-viewport.grabbing { cursor: grabbing; }
 .img-viewport img {
@@ -605,6 +605,99 @@ body.wide .stage { aspect-ratio: auto; height: 100%; border-radius: 0; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .topbar-title.on { opacity: 1; }
+/* 右上角「复制链接」短链按钮：默认半透明，悬浮/控制条出现时高亮 */
+.copy-link-btn {
+  position: absolute; top: 12px; right: 14px; z-index: 7;
+  padding: 5px 12px; border-radius: 16px; cursor: pointer;
+  font-size: 12px; line-height: 1.4; color: #fff;
+  background: rgba(37, 99, 235, .85); border: 1px solid rgba(255, 255, 255, .28);
+  opacity: .72; transition: opacity .2s, background .2s;
+}
+.copy-link-btn:hover { opacity: 1; background: #2563eb; }
+.copy-link-btn.copied { background: #16a34a; opacity: 1; }
+.copy-link-btn[hidden] { display: none; }
+/* 本地播放器联动：版式照 OpenList 播放页——上排文件名+自动下一页，下排居中图标+箭头 */
+.local-players {
+  margin: 10px 0 4px; padding: 12px 14px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  /* 不能 overflow:hidden，否则悬停气泡提示会被裁掉 */
+  overflow: visible;
+}
+.local-players[hidden] { display: none; }
+/* 上排：可切换视频的下拉框（左，占满）+ 自动下一页开关（右）——与 OpenList 的 Select + Switch 一致 */
+.lp-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.lp-select {
+  flex: 1 1 auto; min-width: 0; max-width: 100%;
+  height: 30px; padding: 0 26px 0 2px; border: none; outline: none;
+  background-color: transparent; color: var(--text); font-size: 13px; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b93a0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 4px center;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.lp-select option { background: var(--surface); color: var(--text); }
+.lp-autonext { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.lp-switch {
+  width: 34px; height: 18px; border-radius: 9px; border: none; cursor: pointer; padding: 0;
+  background: #3a3f4b; position: relative; transition: background .18s;
+}
+.lp-switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; transition: transform .18s;
+}
+.lp-switch.on { background: #3b82f6; }
+.lp-switch.on::after { transform: translateX(16px); }
+/* 下排：居中图标 + 蓝色箭头。图标 32px、间距 16px，与 OpenList（boxSize $8 / gap）实测一致 */
+.lp-icons {
+  display: flex; align-items: center; justify-content: center; gap: 16px;
+  flex-wrap: wrap; padding-top: 12px;
+}
+/* 图标照搬 OpenList 官方原图（public/img/players/），无边框；悬停出现圆角底色 + 白色气泡提示 */
+.lp-dot {
+  position: relative; width: 32px; height: 32px; border: none; background: none; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; transition: background .15s;
+  text-decoration: none; color: inherit;
+}
+.lp-dot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.lp-dot:hover { background: rgba(255, 255, 255, .10); }
+/* 悬停气泡：白底黑字 + 下方小三角，照 hope-ui Tooltip（placement=top, withArrow） */
+.lp-dot::after {
+  content: attr(data-name);
+  position: absolute; bottom: calc(100% + 9px); left: 50%;
+  transform: translateX(-50%) translateY(2px);
+  background: #fff; color: #111; font-size: 12px; line-height: 1.2;
+  padding: 5px 8px; border-radius: 4px; white-space: nowrap; font-weight: 400;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .3);
+  opacity: 0; pointer-events: none; transition: opacity .12s ease, transform .12s ease; z-index: 30;
+}
+.lp-dot::before {
+  content: ''; position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+  border: 5px solid transparent; border-top-color: #fff;
+  opacity: 0; pointer-events: none; transition: opacity .12s ease; z-index: 30;
+}
+.lp-dot:hover::after, .lp-dot:hover::before { opacity: 1; }
+.lp-dot:hover::after { transform: translateX(-50%) translateY(0); }
+/* 末尾箭头：24px，展开时旋转 180°（OpenList 的 BsArrowRight + rotate(180deg)） */
+.lp-arrow {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border: none; background: none; cursor: pointer;
+  color: #3b82f6; padding: 0;
+}
+.lp-arrow svg { width: 24px; height: 24px; transition: transform .2s; }
+.lp-arrow.open svg { transform: rotate(180deg); }
+/* 本地播放唤起没反应时的兜底：摊出直链 + 设为默认播放器提示 */
+.lp-fallback {
+  margin: 8px 0 4px; padding: 10px 12px;
+  background: rgba(37,99,235,.08); border: 1px solid rgba(96,165,250,.35); border-radius: 10px;
+}
+.lp-fallback[hidden] { display: none; }
+.lp-fb-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; color: #93c5fd; }
+.lp-fb-close { background: none; border: none; cursor: pointer; color: var(--muted); font-size: 13px; padding: 0 2px; }
+.lp-fb-close:hover { color: var(--text); }
+.lp-fb-desc { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 6px 0 8px; }
 /* 中央播放/暂停反馈动画：B 站式圆圈图标一闪 */
 .ctrl-feedback {
   position: absolute; left: 50%; top: 50%; z-index: 6;
@@ -749,6 +842,41 @@ body.wide .stage { aspect-ratio: auto; height: 100%; border-radius: 0; }
   font-size: 13px; color: #92400e;
 }
 .notice h4 { margin: 0 0 6px; }
+
+/* docx 在线阅读：白底纸张感，容器滚动 */
+.docx-scroll {
+  width: 100%; height: 100%; overflow: auto;
+  background: #e5e7eb; padding: 20px 0;
+}
+.docx-page { max-width: 860px; margin: 0 auto; }
+.docx-page .docx-wrapper { background: none; padding: 0; }
+.docx-loading { color: var(--muted); font-size: 13px; text-align: center; padding: 40px; }
+.doc-view .btn { margin-top: 12px; }
+
+/* 表格（xlsx/csv）在线阅读：Excel 风格白底网格 + 多工作表标签 */
+.sheet-view { width: 100%; height: 100%; display: flex; flex-direction: column; }
+.sheet-tabs {
+  display: flex; gap: 6px; padding: 10px 14px 0; flex-wrap: wrap;
+}
+.sheet-tabs button {
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  border-radius: 8px 8px 0 0; padding: 6px 14px; font-size: 12px; cursor: pointer;
+}
+.sheet-tabs button.on { background: #fff; color: #1f2937; font-weight: 600; }
+.sheet-scroll { flex: 1; overflow: auto; background: #e5e7eb; padding: 16px; }
+.sheet-scroll table {
+  border-collapse: collapse; background: #fff; font-size: 12px; color: #1f2937;
+  font-family: Consolas, monospace;
+}
+.sheet-scroll td, .sheet-scroll th {
+  border: 1px solid #d1d5db; padding: 4px 8px; min-width: 64px; max-width: 420px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top;
+}
+.sheet-scroll th { background: #f3f4f6; font-weight: 600; }
+
+/* 幻灯片（pptx）在线阅读：白底 16:9 页片竖排 */
+.slides-scroll { width: 100%; height: 100%; overflow: auto; background: #e5e7eb; padding: 20px 0; }
+.slides-scroll .slide { margin: 0 auto 18px !important; background: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.18); }
 .player-list { display: flex; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 .player-chip {
   display: flex; flex-direction: column; align-items: center; gap: 4px;

@@ -17,6 +17,12 @@ const PORT = process.env.PORT || 8422;
 app.use(express.json({ limit: '8mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+// 分享短码：访问 /s/<8位码> → 查映射后返回播放页，前端按路径解析码并定位到对应集。
+// 短码是固定位数的纯字符，不含文件名/路径（仿百度网盘/夸克分享码），只在本局域网有效。
+app.get('/s/:code', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'player.html'));
+});
+
 // 访问即自检：服务 7×24 常驻，「程序启动」可能几个月碰不上一次，
 // 所以媒体库校正不能只挂在启动上——改成有人访问接口时顺手查一遍。
 // 节流：60 秒最多跑一次，代价只有毫秒级的挂载表读取，用户无感。
@@ -34,6 +40,24 @@ app.use('/api', async (req, res, next) => {
 });
 
 store.init().catch(e => console.error('data init failed:', e));
+
+// 分享短码：生成（同一集复用旧码）+ 短链页反查
+app.post('/api/share', async (req, res) => {
+  try {
+    const k = String(req.body.key || '');
+    const ep = Number(req.body.ep);
+    if (!k || !Number.isInteger(ep) || ep < 0) return res.status(400).json({ error: '参数不全' });
+    const code = await store.createShare(k, ep);
+    res.json({ code });
+  } catch (e) {
+    res.status(500).json({ error: e.message || '生成失败' });
+  }
+});
+app.get('/api/share/:code', async (req, res) => {
+  const s = await store.getShare(String(req.params.code || ''));
+  if (!s) return res.status(404).json({ error: '链接不存在' });
+  res.json(s);
+});
 
 // 版本（附带运行环境，前端按环境显示不同的路径提示）
 const versionStore = require('./version');
@@ -465,47 +489,52 @@ app.get('/api/image', async (req, res) => {
   res.sendFile(abs, err => { if (err && !res.headersSent) res.status(404).end(); });
 });
 
-// 媒体文件流：支持 HTTP Range 分段请求
+// 媒体文件流：统一走 sendFile（自动处理 Range/206、ETag、Last-Modified，
+// 与静态文件同一实现——手工拼 200 头的旧写法会让 Chrome 媒体引擎探测后放弃续传，视频卡 0:00）
 app.get('/api/media', async (req, res) => {
   let p = req.query.path;
   if (!p) return res.status(400).end();
   p = path.resolve(p);
   if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return res.status(404).end();
-  const stat = fs.statSync(p);
   const ext = path.extname(p).slice(1).toLowerCase();
   const mime = {
     mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
-    mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+    mkv: 'video/x-matroska', avi: 'video/x-msvideo', ts: 'video/mp2t',
     mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/opus',
     jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
     pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8',
     html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
   }[ext] || 'application/octet-stream';
+  res.type(mime);
+  res.sendFile(p, err => { if (err && !res.headersSent) res.status(404).end(); });
+});
 
-  const range = req.headers.range;
-  if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-    if (start >= stat.size) {
-      res.status(416).set('Content-Range', `bytes */${stat.size}`);
-      return res.end();
-    }
-    res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': end - start + 1,
-      'Content-Type': mime,
-    });
-    fs.createReadStream(p, { start, end }).pipe(res);
-  } else {
-    res.writeHead(200, {
-      'Content-Length': stat.size,
-      'Content-Type': mime,
-      'Accept-Ranges': 'bytes',
-    });
-    fs.createReadStream(p).pipe(res);
-  }
+// 路径式媒体地址（无查询串）：Chrome 新版媒体引擎对带问号的 URL 会在首次探测后
+// 直接放弃、不再发起 Range 续传，视频/音频永远卡 0:00——前端统一改用本路由。
+// 地址形如 /media-file/<encodeURIComponent(绝对路径)>
+app.get('/media-file/*', (req, res) => {
+  let p = req.params[0] || '';
+  if (!p) return res.status(400).end();
+  p = path.resolve(p);
+  if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return res.status(404).end();
+  const ext = path.extname(p).slice(1).toLowerCase();
+  const mime = {
+    mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mkv: 'video/x-matroska', avi: 'video/x-msvideo', ts: 'video/mp2t',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/opus',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+    pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8',
+    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
+  }[ext] || 'application/octet-stream';
+  res.type(mime);
+  // 告诉下载器真实文件名：IDM 等下载工具取名字时只看 URL 末段（这里是整条编码路径，
+  // 解出来是一串乱码）或 Content-Disposition 头。补上头后 IDM 弹窗里就是原始文件名。
+  // 用 inline 不用 attachment，浏览器仍然直接在网页里播放，不受影响。
+  const base = path.basename(p);
+  const ascii = base.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+  res.setHeader('Content-Disposition',
+    `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`);
+  res.sendFile(p, err => { if (err && !res.headersSent) res.status(404).end(); });
 });
 
 async function buildWorkMap() {

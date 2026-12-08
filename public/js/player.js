@@ -1,6 +1,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const key = new URLSearchParams(location.search).get('key') || '';
+// 两种入口：普通 ?key=X&ep=N，以及网盘式分享短码 /s/<8位码>（局域网内纯代码，不含文件名/路径）
+const _shareCode = (location.pathname.match(/\/s\/([A-Za-z0-9]+)\/?$/) || [])[1] || '';
+let key = _shareCode ? '' : (new URLSearchParams(location.search).get('key') || '');
+let _shareEp = null;
 let entries = [];
 let curIndex = -1;
 let tabs = [];
@@ -8,6 +11,8 @@ let curTab = 0;
 let notes = [];
 let noteSort = 'time';
 let player = null;
+let playProbeTimer = null;   // 不支持格式延时探测：给浏览器插件留出接管时间
+let playProbeToken = 0;      // 切集/停播时让旧探测失效，避免误报
 let lastPosition = 0;
 let mirrorOn = false;     // 镜像画面（左右翻转）
 let loopOne = false;      // 单集循环
@@ -78,9 +83,21 @@ async function api(url, options) {
 }
 function curEntry() { return entries[curIndex] || null; }
 function epKey(e) { return String(e.num === null ? e.name : e.num); }
+// 媒体地址：目录与文件名分开编码，末段就是原始文件名——下载器（IDM 等）从 URL
+// 末段就能取到正确名字，不用再从整条编码路径里瞎猜（猜出来是乱码）
+function mediaFileUrl(p) {
+  const s = String(p || '');
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  return '/media-file/' + encodeURIComponent(s.slice(0, i)) + '/' + encodeURIComponent(s.slice(i + 1));
+}
 
 async function load() {
   try {
+    // 短码入口：先反查出作品 key 与集号，再走正常加载
+    if (_shareCode) {
+      const s = await api(`/api/share/${encodeURIComponent(_shareCode)}`);
+      key = s.key; _shareEp = Number(s.ep);
+    }
     const r = await api(`/api/work/${encodeURIComponent(key)}/entries`);
     $('workTitle').textContent = r.work.name;
     $('workPath').textContent = r.work.path;
@@ -88,8 +105,8 @@ async function load() {
     renderIntro(r.work.intro || '');
     renderEpList();
     $('epCount').textContent = `${entries.length} 条`;
-    // 默认选第一个非空条目；网址带 &ep=N 时直接打开第 N 条（0 起，深链/分享用）
-    const epParam = Number(new URLSearchParams(location.search).get('ep'));
+    // 默认选第一个非空条目；短码 /s/X 或 &ep=N 时直接打开第 N 条（0 起，深链/分享用）
+    const epParam = _shareEp !== null ? _shareEp : Number(new URLSearchParams(location.search).get('ep'));
     const idx = (Number.isInteger(epParam) && epParam >= 0 && epParam < entries.length && !entries[epParam].empty)
       ? epParam
       : entries.findIndex(e => !e.empty);
@@ -330,6 +347,7 @@ function syncSetUI() {
   document.body.classList.toggle('lamp-off', lampOff);
   $('psPlayMode').querySelectorAll('button').forEach(b =>
     b.classList.toggle('cur', (b.dataset.mode === 'auto') === autoPlayOn));
+  const an = $('lpAutoNext'); if (an) an.classList.toggle('on', autoPlayOn);
   ['aspectOpts', 'psAspect'].forEach(id =>
     $(id).querySelectorAll('button').forEach(b =>
       b.classList.toggle('cur', b.dataset.aspect === aspectMode)));
@@ -374,6 +392,10 @@ $('psLamp').onclick = () => { lampOff = !lampOff; syncSetUI(); };
 $('popMore').onclick = () => { $('settingsPop').hidden = true; syncSetUI(); $('playSetMask').hidden = false; };
 $('psClose').onclick = () => { $('playSetMask').hidden = true; };
 $('playSetMask').onclick = e => { if (e.target === e.currentTarget) $('playSetMask').hidden = true; };
+// 自动下一页开关（照 OpenList）：与 ⚙ 里的「自动切集」是同一个状态
+$('lpAutoNext').onclick = () => { autoPlayOn = !autoPlayOn; syncSetUI(); };
+// 唤起失败兜底面板：收起
+$('lpFbClose').onclick = hideSoftTip;
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('playSetMask').hidden) $('playSetMask').hidden = true;
@@ -478,6 +500,37 @@ async function selectEntry(i, fileIdx = 0, auto = false) {
   stopPlayer();
   curIndex = i;
   const e = entries[i];
+  // 「复制链接」短链：指向当前集，局域网内打开即可直达
+  const copyBtn = $('copyLinkBtn');
+  if (copyBtn) {
+    copyBtn.hidden = !key;
+    copyBtn.classList.remove('copied');
+    copyBtn.textContent = '复制链接';
+    copyBtn.onclick = async () => {
+      try {
+        const r = await api('/api/share', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, ep: curIndex }),
+        });
+        const url = `${location.origin}/s/${r.code}`;
+        try {
+          await navigator.clipboard.writeText(url);
+        } catch (_) {
+          const ta = document.createElement('textarea');
+          ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); } catch (__) {}
+          ta.remove();
+        }
+        copyBtn.textContent = '已复制'; copyBtn.classList.add('copied');
+        toast('分享码已复制：' + url);
+        clearTimeout(copyBtn._t);
+        copyBtn._t = setTimeout(() => { copyBtn.textContent = '复制链接'; copyBtn.classList.remove('copied'); }, 1800);
+      } catch (e) {
+        toast('生成分享码失败：' + e.message);
+      }
+    };
+  }
   renderEpList($('epSearch').value.trim());
   const stage = $('stage');
   if (e.empty) {
@@ -520,8 +573,188 @@ function renderTabs() {
 }
 
 function stopPlayer() {
+  clearTimeout(playProbeTimer); playProbeTimer = null; playProbeToken++;
   if (player) { try { player.pause(); player.src = ''; } catch (_) {} player = null; }
   $('controls').hidden = true;
+  hidePlayError();
+}
+
+// 不支持的容器先照常放进 <video>：装了支持该格式插件的浏览器会就地接管并直接播放。
+// 只有 2.5 秒后确实没画面（readyState < 2 且元素还在）才弹提示，避免「装了插件还报不支持」。
+function schedulePlayProbe(ext, kind) {
+  const token = ++playProbeToken;
+  clearTimeout(playProbeTimer);
+  playProbeTimer = setTimeout(() => {
+    if (token !== playProbeToken) return;
+    const stage = $('stage');
+    if (stage && stage.querySelector('movi-player')) return; // 已被插件接管（元素换成 <movi-player>）
+    const v = $('mediaPlayer');
+    if (!v) return;
+    if (v.readyState >= 2 || v.currentTime > 0) return; // 有数据了，正常播
+    showPlayError(ext, kind);
+  }, 2500);
+}
+
+// ── 播放失败提示：让「格式不支持」一眼可见，不再对着 00:00 猜是程序坏了还是格式问题 ──
+// 实测浏览器 canPlayType：MP4(H.264/H.265)、WebM、MP3/M4A/FLAC 都支持；TS/FLV/MKV/RMVB/AVI
+// 等容器原生不认。这里不再直接拦掉：先照常加载给浏览器插件机会就地接管，
+// 超时无画面才提示；提示里写明插件名与开关路径，用户按图索骥即可，不用猜。
+// MP4 无论 H.264 还是 H.265 编码都不拦，避免误伤。
+const BLOCKED_VIDEO = new Set(['ts', 'm2ts', 'mts', 'flv', 'mkv', 'rm', 'rmvb', 'avi', 'wmv', 'vob', 'mpg', 'mpeg', '3gp', 'asf', 'f4v']);
+const BLOCKED_AUDIO = new Set(['ape', 'wma', 'ra', 'ram', 'mid', 'midi']);
+function extOf(t) { return ((t && (t.name || t.path || '')).split('.').pop() || '').toLowerCase(); }
+
+// ── 本地播放器联动（照 OpenList 做法）────────────────────────────────────────
+// 网页不解码，只把当前集的地址交给本机播放器（自带解码器，H.265/TS/MKV 都能播）。
+// Chrome 130+ 会把 `potplayer://http://...` 的第二个冒号吃掉 → 用 encodeURIComponent
+// 把整个地址编码成一个参数，避免协议被浏览器改写（OpenList issue #283 的解决方向）。
+// 完整照搬 OpenList 的 14 个播放器：名称、顺序、图标、协议模板全部与
+// OpenList-Frontend/src/pages/home/previews/video_box.tsx 一致；图标用其官方原图。
+// $durl = 原始直链，$edurl = 编码直链，$bdurl = base64 直链，$name = 编码标题。
+// 平台判定：OpenList 用 getPlatform() 决定默认显示哪几个播放器（不是写死 5 个）
+function getPlatform() {
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'MacOS';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return 'Unknown';
+}
+const titleOf = () => { const e = curEntry(); return encodeURIComponent(e ? (e.name || '') : '夜映'); };
+// 与 OpenList-Frontend/src/pages/home/previews/video_box.tsx 的 players 数组逐项对齐：
+// 顺序、名称、图标文件名、协议模板、platforms 全部一致。
+// Windows 上默认就是 PotPlayer / VLC / Fig Player / Vivid Player / mpv 这 5 个。
+const LOCAL_PLAYERS = [
+  { id: 'iina',       name: 'IINA',         icon: 'iina.png',        platforms: ['MacOS'],                              build: u => `iina://weblink?url=${encodeURIComponent(u)}` },
+  { id: 'potplayer',  name: 'PotPlayer',    icon: 'potplayer.png',   platforms: ['Windows'],                            build: u => `potplayer://${u}` },
+  { id: 'vlc',        name: 'VLC',          icon: 'vlc.png',         platforms: ['Windows','MacOS','Linux','Android','iOS'], build: u => `vlc://${u}` },
+  { id: 'android',    name: 'Android',      icon: 'android.png',     platforms: ['Android'],                            build: u => `intent:${u}#Intent;type=video/*;S.title=${titleOf()};end` },
+  { id: 'nplayer',    name: 'nPlayer',      icon: 'nplayer.png',     platforms: ['Android','iOS'],                      build: u => `nplayer-${u}` },
+  { id: 'omniplayer', name: 'OmniPlayer',   icon: 'omniplayer.png',  platforms: ['MacOS'],                              build: u => `omniplayer://weblink?url=${u}` },
+  { id: 'figplayer',  name: 'Fig Player',   icon: 'figplayer.png',   platforms: ['Windows','MacOS'],                    build: u => `figplayer://weblink?url=${u}` },
+  { id: 'vivid',      name: 'Vivid Player', icon: 'vivid.webp',      platforms: ['Windows'],                            build: u => `vividplayer://play?src=direct&u=${encodeURIComponent(u)}&title=${titleOf()}` },
+  { id: 'infuse',     name: 'Infuse',       icon: 'infuse.png',      platforms: ['MacOS','iOS'],                        build: u => `infuse://x-callback-url/play?url=${u}` },
+  { id: 'fileball',   name: 'Fileball',     icon: 'fileball.png',     platforms: ['MacOS','iOS'],                        build: u => `filebox://play?url=${u}` },
+  { id: 'mx',         name: 'MX Player',    icon: 'mxplayer.png',    platforms: ['Android'],                            build: u => `intent:${u}#Intent;package=com.mxtech.videoplayer.ad;S.title=${titleOf()};end` },
+  { id: 'mxpro',      name: 'MX Player Pro',icon:'mxplayer-pro.png', platforms: ['Android'],                            build: u => `intent:${u}#Intent;package=com.mxtech.videoplayer.pro;S.title=${titleOf()};end` },
+  { id: 'iplay',      name: 'iPlay',        icon: 'iPlay.png',       platforms: ['iOS'],                                build: u => `iplay://play/any?type=url&url=${btoa(u)}` },
+  { id: 'mpv',        name: 'mpv',          icon: 'mpv.png',         platforms: ['Windows','MacOS','Linux','Android'],  build: u => `mpv://${encodeURIComponent(u)}` },
+];
+let localMediaUrl = '';   // 当前集的完整局域网地址，切集时更新
+let localProbeTimer = null, localProbeToken = 0;
+// 照 OpenList：按当前平台过滤（Windows=5 个），点箭头展开全部 14 个；状态存 localStorage
+let lpShowAll = localStorage.getItem('nr_show_all_players') === 'true';
+
+// 点了没反应时的兜底：只提示「已安装就设为默认播放器」。
+// 网页无从得知本机装没装，不做任何判断，也不下结论。
+// 低调提示条：本地播放栏下方一行小字，不遮挡播放器。两种场景共用——
+// ① 格式无法直接播放（提示装插件）② 点本地播放器没反应（提示设为默认播放器）。
+function showSoftTip(title, text) {
+  const box = $('lpFallback');
+  if (!box) return;
+  $('lpFbTitle').textContent = title;
+  $('lpFbDesc').textContent = text;
+  box.hidden = false;
+}
+function hideSoftTip() {
+  const box = $('lpFallback');
+  if (box) box.hidden = true;
+}
+function showLpFallback(p, url) {
+  showSoftTip('没反应？', '如果你已安装 ' + p.name + '，请把它设为默认的视频播放器，然后刷新本页。');
+}
+
+function renderLocalPlayers(t) {
+  const bar = $('localPlayers');
+  if (!bar) return;
+  clearTimeout(localProbeTimer);
+  localProbeToken++;
+  hideSoftTip();
+  const usable = t && (t.type === 'video' || t.type === 'audio');
+  bar.hidden = !usable;
+  if (!usable) { localMediaUrl = ''; return; }
+  // 用当前页面地址拼出媒体直链；本地播放器从这台电脑直接访问 NAS
+  localMediaUrl = location.origin + mediaFileUrl(t.path);
+  // 上排左侧：下拉框可切同目录其它视频（OpenList 的 SelectWrapper），选中即换集
+  const sel = $('lpSelect');
+  if (sel) {
+    const pool = tabs.length > 1
+      ? tabs.map((x, i) => ({ name: x.name, title: x.title, type: x.type, idx: i, from: 'tab' }))
+      : entries.map((x, i) => ({ name: x.name, title: x.title, type: x.type, empty: x.empty, idx: i, from: 'entry' }));
+    const list = pool.filter(o => o.type === t.type && !o.empty);
+    const cur = tabs.length > 1 ? curTab : curIndex;
+    sel.innerHTML = list.length
+      ? list.map(o => `<option value="${o.from}:${o.idx}">${esc(o.name || o.title || '')}</option>`).join('')
+      : `<option value="">${esc(t.name || t.title || '')}</option>`;
+    const want = list.length ? `${tabs.length > 1 ? 'tab' : 'entry'}:${cur}` : '';
+    if (want && sel.querySelector(`option[value="${want}"]`)) sel.value = want;
+    sel.onchange = () => {
+      const v = sel.value; if (!v) return;
+      const [from, idx] = v.split(':');
+      if (from === 'tab') showTab(Number(idx));
+      else selectEntry(Number(idx), 0, false);
+    };
+  }
+  $('lpAutoNext').classList.toggle('on', autoPlayOn);
+  // 下排：居中图标 + 末尾箭头。默认按平台过滤（Windows 5 个），点箭头展开全部 14 个
+  // 图标用 <a href="协议://..."> 真链接：悬停时浏览器左下状态栏显示完整地址、
+  // 右键可「复制链接地址」拿到对应软件能识别的链接（与 OpenList 的 Anchor 一致）
+  const platform = getPlatform();
+  const draw = list => list.map(p => {
+    let href = '';
+    try { href = p.build(localMediaUrl); } catch (_) { href = ''; }
+    return `<a class="lp-dot" data-player="${p.id}" data-name="${esc(p.name)}" aria-label="${esc(p.name)}" href="${esc(href)}"><img src="/img/players/${p.icon}" alt="${esc(p.name)}"></a>`;
+  }).join('');
+  const renderIcons = () => {
+    const list = (lpShowAll || platform === 'Unknown')
+      ? LOCAL_PLAYERS
+      : LOCAL_PLAYERS.filter(p => p.platforms.includes(platform));
+    $('lpIcons').innerHTML = draw(list) +
+      `<button class="lp-arrow${lpShowAll ? ' open' : ''}" id="lpArrow" aria-label="Show all players">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+      </button>`;
+    $('lpArrow').onclick = () => {
+      lpShowAll = !lpShowAll;
+      localStorage.setItem('nr_show_all_players', String(lpShowAll));
+      renderIcons();
+    };
+  };
+  // 图标点击：整条栏委托一次，重绘后依然有效
+  if (!bar.dataset.bound) {
+    bar.dataset.bound = '1';
+    bar.addEventListener('click', e => {
+      const btn = e.target.closest('[data-player]');
+      if (!btn || !localMediaUrl) return;
+      const p = LOCAL_PLAYERS.find(x => x.id === btn.dataset.player);
+      if (!p) return;
+      const token = ++localProbeToken;
+      hideSoftTip();
+      toast('正在尝试用 ' + p.name + ' 打开…');
+      // 唤起本身由 <a href> 原生完成，这里只负责探测：切到外部程序会失焦/隐藏，视为成功不再弹兜底
+      let switched = false;
+      const onSwitch = () => { if (document.hidden || !document.hasFocus()) switched = true; };
+      document.addEventListener('visibilitychange', onSwitch);
+      window.addEventListener('blur', onSwitch);
+      clearTimeout(localProbeTimer);
+      localProbeTimer = setTimeout(() => {
+        document.removeEventListener('visibilitychange', onSwitch);
+        window.removeEventListener('blur', onSwitch);
+        if (token !== localProbeToken || switched) return;
+        showLpFallback(p, localMediaUrl);
+      }, 2500);
+    });
+  }
+  renderIcons();
+}
+
+// 格式播不了：学 OpenList，不再弹占满播放器的面板，只在本地播放栏下留一行小字。
+// 不写插件名、不给商店链接——用户自己找支持该格式的谷歌浏览器插件即可。
+function showPlayError(ext, kind) {
+  showSoftTip('小提示', '当前浏览器无法直接播放这个' + (kind || '视频') + '格式（.' + (ext || 'unknown') + '）。如果你装了支持该格式的谷歌浏览器插件，启用后刷新本页即可在网页直接播放；也可点上面的图标用本机播放器打开。');
+}
+function hidePlayError() {
+  hideSoftTip();
 }
 
 function bindMediaControls(isAudio, auto = false) {
@@ -609,6 +842,7 @@ async function showTab(i, opts = {}) {
   // 左上角标题条：作品名 · 当前分集（视频/音频/图片/图书统一在这里刷新）
   $('topTitle').textContent = `${$('workTitle').textContent}${t ? ' · ' + (t.title || t.name) : ''}`;
   if (!t) return;
+  renderLocalPlayers(t);
   const stage = $('stage');
   stopPlayer();
   // 重置舞台样式：默认黑框 16:9
@@ -616,21 +850,30 @@ async function showTab(i, opts = {}) {
   stage.style.cssText = '';
 
   if (t.type === 'video') {
-    // 视频：黑色 16:9 大框
+    // 不支持的容器（TS/FLV/MKV/RMVB 等）不再直接拦掉：先照常放进 <video>，
+    // 让装了支持该格式插件的浏览器就地接管播放；2.5 秒后仍无画面才显示小字提示。
+    const ext = extOf(t);
+    const blocked = ext && BLOCKED_VIDEO.has(ext);
     stage.innerHTML = `<video id="mediaPlayer" playsinline></video>`;
     player = $('mediaPlayer');
-    player.src = `/api/media?path=${encodeURIComponent(t.path)}`;
+    player.src = mediaFileUrl(t.path);
+    player.onerror = () => { if (player) { showPlayError(ext + '（解码失败）', '视频'); } };
     $('controls').hidden = false;
     bindMediaControls(false, !!opts.auto);
+    if (blocked) schedulePlayProbe(ext, '视频');
   } else if (t.type === 'audio') {
-    // 音频：极矮窗口——标题在窗口内弹性居中 + 贴顶进度条 + 控制条，与视频功能一致
+    // 音频同理：APE/WMA 等照常加载，给浏览器插件接管机会，超时再提示
+    const ext = extOf(t);
+    const blocked = ext && BLOCKED_AUDIO.has(ext);
     stage.classList.add('stage-audio');
     stage.innerHTML = `<div class="audio-title" id="audioTitle"><span class="marquee-inner">${esc(t.title || t.name)}</span></div>
       <audio id="mediaPlayer" style="width:100%"></audio>`;
     player = $('mediaPlayer');
-    player.src = `/api/media?path=${encodeURIComponent(t.path)}`;
+    player.src = mediaFileUrl(t.path);
+    player.onerror = () => { if (player) { showPlayError(ext + '（解码失败）', '音频'); } };
     $('controls').hidden = false;
     bindMediaControls(true, !!opts.auto);
+    if (blocked) schedulePlayProbe(ext, '音频');
     // 标题超宽 → 开启跑马灯：开头停一拍 → 滚到露出结尾 → 停一拍 → 回开头，速度按文字长度定
     requestAnimationFrame(() => {
       const el = $('audioTitle'), inner = el && el.querySelector('.marquee-inner');
@@ -647,7 +890,7 @@ async function showTab(i, opts = {}) {
   } else if (t.type === 'image') {
     // 图片：撑满窗口的看图器（滚轮缩放 / 拖动平移 / 双击复位），不再缩成一小条
     stage.classList.add('stage-view');
-    const src = `/api/media?path=${encodeURIComponent(t.path)}`;
+    const src = mediaFileUrl(t.path);
     stage.innerHTML = `
       <div class="view-toolbar">
         <span class="zoom-label" id="imgZoomLabel">适应</span>
@@ -662,7 +905,7 @@ async function showTab(i, opts = {}) {
     // 图书：白色阅读区，PDF iframe / 文本，可放大
     stage.classList.add('stage-view');
     const ext = (t.name.split('.').pop() || '').toLowerCase();
-    const src = `/api/media?path=${encodeURIComponent(t.path)}`;
+    const src = mediaFileUrl(t.path);
     if (ext === 'pdf') {
       // PDF：自建阅读器（页码输入 + 滚轮翻页 + 缩放），不用浏览器自带查看器
       stage.classList.add('stage-pdf');
@@ -698,16 +941,30 @@ async function showTab(i, opts = {}) {
         <div class="view-toolbar"><button class="btn btn-sm" id="zoomText">放大查看</button></div>
         <div class="view-text">${esc(text)}</div>`;
       $('controls').hidden = true;
-      $('zoomText').onclick = () => openLightbox('/api/media?path=' + encodeURIComponent(t.path), 'text');
+      $('zoomText').onclick = () => openLightbox(mediaFileUrl(t.path), 'text');
     } else {
-      stage.innerHTML = `<div class="doc-view"><div class="notice"><h4>需要组件支持</h4>
-        当前格式 .${esc(ext)} 暂不支持在线阅读，请到插件页启用对应组件。<br>
-        <button class="btn btn-sm" onclick="toast('插件页即将上线')">安装插件</button></div></div>`;
+      stage.innerHTML = `<div class="doc-view"><div class="notice"><h4>在线看不了这个格式</h4>
+        当前格式 .${esc(ext)} 网页端无法解析，点击下方按钮下载文件，用本机默认程序打开。</div>
+        <a class="btn btn-sm" href="${src}" download>用本地程序打开</a></div>`;
       $('controls').hidden = true;
+    }
+  } else if (t.type === 'doc') {
+    // 文档笔记类：docx / 表格 / 幻灯片打开即用内置组件在线阅读；老格式与 Access 等专用软件格式走本地打开
+    stage.classList.add('stage-view');
+    $('controls').hidden = true;
+    const src = mediaFileUrl(t.path);
+    const ext = (t.name.split('.').pop() || '').toLowerCase();
+    if (DOCX_EXTS.includes(ext)) renderDocx(stage, src);
+    else if (SHEET_EXTS.includes(ext)) renderSheet(stage, src);
+    else if (SLIDES_EXTS.includes(ext)) renderSlides(stage, src);
+    else {
+      stage.innerHTML = `<div class="doc-view"><div class="notice"><h4>在线看不了这个格式</h4>
+        .${esc(ext)} 需要专用软件处理，网页端无法解析。点击下方按钮下载文件，用本机默认程序打开。</div>
+        <a class="btn" href="${src}" download>用本地程序打开</a></div>`;
     }
   } else if (t.type === 'web') {
     stage.classList.add('stage-view');
-    stage.innerHTML = `<iframe class="view-doc" src="/api/media?path=${encodeURIComponent(t.path)}" title="${esc(t.title)}"></iframe>`;
+    stage.innerHTML = `<iframe class="view-doc" src="${mediaFileUrl(t.path)}" title="${esc(t.title)}"></iframe>`;
     $('controls').hidden = true;
   } else {
     const ext = (t.name.split('.').pop() || '').toLowerCase();
@@ -722,25 +979,140 @@ async function showTab(i, opts = {}) {
   }
 }
 
+// ===== 文档（Office 全家桶）在线阅读：渲染组件内置在服务里（public/vendor/），打开即自动加载（本地脚本、无需外网） =====
+// Word 系（docx/docm/dotx/dotm）→ docx-preview；Excel 系（xlsx/xlsm/xlsb/xls/csv/tsv 等）→ SheetJS；
+// PowerPoint 系（pptx/pptm/ppsx 等）→ PPTXjs。doc/ppt/xls 老二进制格式与 Access/Visio 等
+// 没有可用的网页渲染器，走「下载后用本地程序打开」兜底。
+const DOCX_EXTS = ['docx', 'docm', 'dotx', 'dotm'];
+const SHEET_EXTS = ['xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'xls', 'xlt', 'csv', 'tsv'];
+const SLIDES_EXTS = ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'ppam'];
+function ensureScript(src) {
+  if (document.querySelector(`script[data-vendor="${src}"]`)) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = src; el.dataset.vendor = src;
+    el.onload = res; el.onerror = () => rej(new Error('load ' + src));
+    document.head.appendChild(el);
+  });
+}
+function ensureCss(href) {
+  if (document.querySelector(`link[data-vendor="${href}"]`)) return;
+  const el = document.createElement('link');
+  el.rel = 'stylesheet'; el.href = href; el.dataset.vendor = href;
+  document.head.appendChild(el);
+}
+function ensureDocxLib() {
+  if (window.docx) return Promise.resolve();
+  // docx-preview 在脚本加载那一刻捕获 JSZip（必须是 3.x）；
+  // 若用户先开过幻灯片，window.JSZip 已被 PPTXjs 的 2.x 覆盖——这里重挂 v3 再装 docx-preview
+  return ensureScript('/vendor/jszip.min.js').then(() => {
+    if (window.JSZip && /^3\./.test(String(window.JSZip.version))) { window.__JSZip3 = window.JSZip; return; }
+    if (window.__JSZip3) window.JSZip = window.__JSZip3;
+    else throw new Error('jszip 3.x 不可用');
+  }).then(() => ensureScript('/vendor/docx-preview.min.js'));
+}
+function fallbackPanel(stage, src, title, text) {
+  stage.innerHTML = `<div class="doc-view"><div class="notice"><h4>${esc(title)}</h4>
+    ${text}</div>
+    <a class="btn btn-sm" href="${src}" download>用本地程序打开</a></div>`;
+}
+async function renderDocx(stage, src) {
+  stage.innerHTML = `<div class="docx-loading">正在打开文档…</div>`;
+  try { await ensureDocxLib(); }
+  catch (_) { fallbackPanel(stage, src, '组件加载失败', '阅读组件没能加载出来，请刷新重试。'); return; }
+  stage.innerHTML = `<div class="docx-scroll"><div class="docx-page" id="docxPage"></div></div>`;
+  try {
+    const buf = await (await fetch(src)).arrayBuffer();
+    await window.docx.renderAsync(buf, $('docxPage'));
+  } catch (_) {
+    fallbackPanel(stage, src, '解析失败', '这个文件可能不是标准 .docx（比如老版 .doc 改了扩展名）。');
+  }
+}
+async function renderSheet(stage, src) {
+  stage.innerHTML = `<div class="docx-loading">正在打开表格…</div>`;
+  try { await ensureScript('/vendor/xlsx.full.min.js'); }
+  catch (_) { fallbackPanel(stage, src, '组件加载失败', '表格组件没能加载出来，请刷新重试。'); return; }
+  try {
+    const buf = await (await fetch(src)).arrayBuffer();
+    const wb = window.XLSX.read(buf, { type: 'array' });
+    const toHtml = name => window.XLSX.utils.sheet_to_html(wb.Sheets[name]);
+    stage.innerHTML = `<div class="sheet-view">
+      <div class="sheet-tabs" id="sheetTabs" ${wb.SheetNames.length < 2 ? 'hidden' : ''}>
+        ${wb.SheetNames.map((n, i) => `<button data-i="${i}" class="${i === 0 ? 'on' : ''}">${esc(n)}</button>`).join('')}
+      </div>
+      <div class="sheet-scroll" id="sheetBody">${toHtml(wb.SheetNames[0])}</div></div>`;
+    if (wb.SheetNames.length > 1) {
+      $('sheetTabs').onclick = e => {
+        const btn = e.target.closest('[data-i]');
+        if (!btn) return;
+        [...$('sheetTabs').children].forEach(b => b.classList.toggle('on', b === btn));
+        $('sheetBody').innerHTML = toHtml(wb.SheetNames[Number(btn.dataset.i)]);
+      };
+    }
+  } catch (_) {
+    fallbackPanel(stage, src, '解析失败', '表格内容没能读出来，可能格式特殊或文件有密码保护。');
+  }
+}
+async function renderSlides(stage, src) {
+  stage.innerHTML = `<div class="docx-loading">正在打开幻灯片…</div>`;
+  try {
+    // PPTXjs 基于 jQuery + JSZip 2.x；docx-preview 在加载时已捕获 JSZip 3.x，
+    // 所以这里最后挂 2.x 覆盖 window.JSZip，两边互不影响
+    ensureCss('/vendor/pptxjs.css');
+    await ensureScript('/vendor/jquery-1.11.3.min.js');
+    await ensureScript('/vendor/divs2slides.min.js');
+    await ensureScript('/vendor/dingbat.js');
+    await ensureScript('/vendor/filereader.min.js');
+    await ensureScript('/vendor/d3.min.js');
+    await ensureScript('/vendor/nv.d3.min.js');
+    await ensureScript('/vendor/pptxjs.min.js');
+    await ensureScript('/vendor/jszip-legacy.min.js');
+  } catch (_) { fallbackPanel(stage, src, '组件加载失败', '幻灯片组件没能加载出来，请刷新重试。'); return; }
+  stage.innerHTML = `<div class="slides-scroll"><div id="slidesInner"></div></div>`;
+  try {
+    const box = $('slidesInner');
+    if (!box) throw new Error('容器不存在');
+    // PPTXjs 没有 success/error 回调，渲染是异步往容器里塞页片的：轮询等第一页出现（或超时判失败）
+    window.jQuery(box).pptxToHtml({ pptxFileUrl: src, slideMode: false, key: 'nr-slides-' + Date.now() });
+    await new Promise((res, rej) => {
+      const t0 = Date.now();
+      const tick = () => {
+        if (box.querySelector('.slide')) { res(); return; }
+        if (Date.now() - t0 > 25000) { rej(new Error('渲染超时')); return; }
+        setTimeout(tick, 400);
+      };
+      tick();
+    });
+  } catch (err) {
+    fallbackPanel(stage, src, '解析失败', '幻灯片内容没能读出来（' + esc(String(err && err.message || err)) + '）。');
+  }
+}
+
 // 图片查看器：打开即撑满窗口（完整可见的前提下放到最大），
 // 滚轮无级缩放（以光标为锚点，范围 0.1x~15x）、按住拖动平移、双击复位
 function initImgViewer() {
-  const vp = $('imgViewport'), img = $('viewImage'), label = $('imgZoomLabel');
+  const vp = $('imgViewport'), img = $('viewImage'), label = $('imgZoomLabel'), btn = $('imgZoomReset');
   if (!vp || !img) return;
-  let z = 1, ox = 0, oy = 0, baseW = 0;   // z 缩放倍率（1=适应窗口），ox/oy 平移偏移
+  let z = 1, ox = 0, oy = 0, baseW = 0, mode = 'width';   // mode: width=按宽度撑满（默认）/ all=整图缩进窗口
   const apply = () => {
     img.style.width = (baseW * z) + 'px';
     img.style.transform = `translate(calc(-50% + ${ox}px), calc(-50% + ${oy}px))`;
     label.textContent = Math.round(z * 100) + '%';
   };
-  const fitWindow = () => {
+  // 按当前模式重算基准宽度并复位
+  const refit = () => {
     if (!img.naturalWidth) return;
-    const fit = Math.min(vp.clientWidth / img.naturalWidth, vp.clientHeight / img.naturalHeight);
+    const fit = mode === 'width'
+      ? vp.clientWidth / img.naturalWidth                                            // 宽度撑满（竖图左右不留黑边）
+      : Math.min(vp.clientWidth / img.naturalWidth, vp.clientHeight / img.naturalHeight); // 整图可见
     baseW = img.naturalWidth * fit;
     z = 1; ox = oy = 0;
+    btn.textContent = mode === 'width' ? '适应窗口' : '按宽度';
+    btn.title = mode === 'width' ? '整图缩进窗口查看' : '回到按宽度撑满';
     apply();
   };
-  img.onload = fitWindow;
+  const fitWidth = () => { mode = 'width'; refit(); };
+  img.onload = fitWidth;
   img.onerror = () => { label.textContent = '加载失败'; };
   // 滚轮缩放：保持光标下的画面内容不动（以光标为锚点缩放）
   vp.addEventListener('wheel', e => {
@@ -767,11 +1139,12 @@ function initImgViewer() {
     ox = e.clientX - drag.x; oy = e.clientY - drag.y; apply();
   });
   window.addEventListener('mouseup', () => { drag = null; vp.classList.remove('grabbing'); });
-  // 双击复位到适应窗口
-  vp.addEventListener('dblclick', e => { e.preventDefault(); fitWindow(); });
-  $('imgZoomReset').onclick = () => fitWindow();
-  // 窗口尺寸变化时若还在适应档，重新撑满
-  window.addEventListener('resize', () => { if (Math.abs(z - 1) < 0.001) fitWindow(); });
+  // 双击回到按宽度撑满
+  vp.addEventListener('dblclick', e => { e.preventDefault(); fitWidth(); });
+  // 按钮在两种模式间切换
+  btn.onclick = () => { mode = mode === 'width' ? 'all' : 'width'; refit(); };
+  // 窗口尺寸变化时若还在基准档，按当前模式重新撑满
+  window.addEventListener('resize', () => { if (Math.abs(z - 1) < 0.001) refit(); });
 }
 
 // 放大查看：图片 / PDF / 文本 全屏浮层

@@ -5,7 +5,7 @@ let curCat = 'all';
 let keyword = '';
 let sortBy = 'added';
 
-const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', web: '网页', mixed: '混合' };
+const TYPE_LABEL = { video: '视频', audio: '音频', image: '图片', book: '图书', doc: '文档', web: '网页', mixed: '混合' };
 
 function toast(msg) {
   const t = $('toast');

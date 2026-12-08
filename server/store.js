@@ -13,6 +13,7 @@ const UP_DIR = path.join(DATA, 'uploads');
 const LIB_FILE = path.join(DATA, 'libraries.json');
 const META_FILE = path.join(DATA, 'meta.json');
 const SETTINGS_FILE = path.join(DATA, 'settings.json');
+const SHARES_FILE = path.join(DATA, 'shares.json');
 const DEFAULT_ADMIN_PASSWORD = 'admin123';
 
 // 作品标识：路径的哈希，稳定且不含非法字符
@@ -176,6 +177,29 @@ function noteFile(workKey, epKey) { return path.join(NOTE_DIR, `${workKey}_${epK
 async function getNotes(workKey, epKey) { return readJson(noteFile(workKey, epKey), []); }
 async function saveNotes(workKey, epKey, notes) { return writeJson(noteFile(workKey, epKey), notes); }
 
+// 分享短码：固定 8 位 base62 纯代码，不含文件名/路径（仿网盘分享码）
+async function getShares() { return readJson(SHARES_FILE, {}); }
+async function saveShares(obj) { return writeJson(SHARES_FILE, obj); }
+function makeCode() {
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let s = '';
+  for (let i = 0; i < 8; i++) s += A[Math.floor(Math.random() * A.length)];
+  return s;
+}
+async function createShare(key, ep) {
+  const shares = await getShares();
+  // 同一集复用已有短码，避免重复点击刷出一堆码
+  for (const [code, v] of Object.entries(shares)) {
+    if (v.key === key && v.ep === ep) return code;
+  }
+  let code = makeCode();
+  while (shares[code]) code = makeCode();
+  shares[code] = { key, ep, createdAt: Date.now() };
+  await saveShares(shares);
+  return code;
+}
+async function getShare(code) { return (await getShares())[code] || null; }
+
 module.exports = {
   ROOT, DATA, DEMO_DIR, NOTE_DIR, COVER_DIR, UP_DIR,
   keyOf, init, readJson, writeJson,
@@ -184,4 +208,5 @@ module.exports = {
   getSettings, saveSettings, appearanceOf, APPEARANCE_DEFAULTS,
   getMeta, getWorkMeta, patchWorkMeta,
   getNotes, saveNotes,
+  getShares, saveShares, createShare, getShare,
 };
