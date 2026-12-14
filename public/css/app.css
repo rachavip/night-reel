@@ -777,6 +777,11 @@ body.wide .stage { aspect-ratio: auto; height: 100%; border-radius: 0; }
 .ep-fic { flex: none; display: block; }
 .ep-folder .ep-name { font-weight: 600; }
 .ep-badge { font-size: 10px; color: var(--muted); flex: none; }
+.ep-badge.ep-bad { color: var(--danger, #dc2626); font-weight: 600; }
+/* 修正：.ep-badge 在首页作品卡片里是绝对定位角标（第 180 行，钉在卡片右下角）；
+   分集列表复用了同名类，导致列表内所有徽章全部叠到面板右下角互相覆盖。
+   列表内的徽章强制回到文档流，随行内排列；首页卡片角标不受影响 */
+.ep-item .ep-badge { position: static; }
 .ep-tree { margin-left: 18px; }
 .ep-tree.collapsed { display: none; }
 .ep-file-ic { width: 16px; height: 16px; flex: none; }

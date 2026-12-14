@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
+const { spawn } = require('child_process');
 const scan = require('./scan');
 const store = require('./store');
 const coverMod = require('./cover');
@@ -16,6 +17,16 @@ const PORT = process.env.PORT || 8422;
 
 app.use(express.json({ limit: '8mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// JSON 接口一律禁缓存：不带 Cache-Control 时 Chrome 会启发式缓存，
+// 修复文件/刷新库之后旧数据（如体检徽章）残留在页面里（实测踩坑）。
+// 媒体/图片走 sendFile 自带 ETag 协商，不在禁缓存之列。
+app.use('/api', (req, res, next) => {
+  if (!/^\/api\/(media|image)\b/.test(req.originalUrl || req.url)) {
+    res.set('Cache-Control', 'no-store');
+  }
+  next();
+});
 
 // 分享短码：访问 /s/<8位码> → 查映射后返回播放页，前端按路径解析码并定位到对应集。
 // 短码是固定位数的纯字符，不含文件名/路径（仿百度网盘/夸克分享码），只在本局域网有效。
@@ -419,6 +430,7 @@ app.get('/api/work/:key/entries', async (req, res) => {
       kind: e.kind, name: e.name, title: e.title, path: e.path,
       num: e.num, empty: !!e.empty,
       type: e.type || (e.files && e.files.length ? e.files[0].type : null),
+      issue: e.issue || null,      // 容器体检标记：'ts'=TS 冒充 / 'bad'=自称 MP4 却无 ftyp（前端分集列表红字提示用）
       count: e.count || 0,
       files: e.files || [],        // 文件夹分集的直接文件（兼容旧前端）
       children: e.children || [],  // 深层树（递归子文件夹），前端按树渲染分集列表
@@ -442,6 +454,54 @@ app.get('/api/entry/files', async (req, res) => {
   const dir = req.query.path;
   if (!dir) return res.status(400).json({ error: 'path required' });
   res.json(await scan.listFolderFiles(dir));
+});
+
+// ---------- 容器体检修复：TS 冒充 MP4 等容器错配，ffmpeg 无损转成真 MP4 ----------
+// ffmpeg 走 ffmpeg-static（封面抽帧已在用，镜像里本来就有，不加体积）。
+// -c copy 原样搬运音视频流（不重编码、秒级、零画质损失），只把数据搬进正确的 MP4 盒子。
+let repairFfmpeg = null;
+try { repairFfmpeg = require('ffmpeg-static'); } catch (_) {}
+
+app.post('/api/repair', async (req, res) => {
+  try {
+    let p = String(req.body.path || '');
+    if (!p) return res.status(400).json({ error: 'path required' });
+    p = path.resolve(p);
+    // 安全闸门：只允许修复已登记媒体库目录内的文件
+    const libs = await store.getLibraries();
+    if (!libs.some(l => p.startsWith(path.resolve(l.path) + path.sep))) {
+      return res.status(403).json({ error: '只能修复媒体库内的文件' });
+    }
+    if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return res.status(404).json({ error: '文件不存在' });
+    const issue = scan.containerIssue(p, scan.typeOf(p));
+    if (!issue) return res.status(400).json({ error: '此文件体检正常，无需修复' });
+    if (!repairFfmpeg || !fs.existsSync(repairFfmpeg)) {
+      return res.status(500).json({ error: 'ffmpeg 组件不可用' });
+    }
+    // 先转到同目录临时文件，成功后改名替换原文件；失败自动清理，原文件不受影响
+    const tmp = path.join(path.dirname(p), `.nr-fix-${process.pid}-${Date.now()}.mp4`);
+    const args = ['-y', '-i', p, '-map', '0:v?', '-map', '0:a?', '-c', 'copy',
+      '-ignore_unknown', '-movflags', '+faststart', '-f', 'mp4', tmp];
+    const ok = await new Promise(resolve => {
+      const proc = spawn(repairFfmpeg, args, { stdio: 'ignore', windowsHide: true });
+      const t = setTimeout(() => { try { proc.kill(); } catch (_) {} }, 30 * 60 * 1000); // 超大文件 30 分钟兜底
+      proc.on('error', () => { clearTimeout(t); resolve(false); });
+      proc.on('close', code => { clearTimeout(t); resolve(code === 0); });
+    });
+    if (!ok) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      return res.status(500).json({ error: '无损转码失败：文件可能损坏过重，或编码装不进 MP4 容器' });
+    }
+    const size = (await fsp.stat(tmp).catch(() => null));
+    if (!size || !size.size) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      return res.status(500).json({ error: '转码产物为空，原文件未动' });
+    }
+    await fsp.rename(tmp, p); // 修复完成：直接替换原文件
+    res.json({ ok: true, size: size.size });
+  } catch (e) {
+    res.status(500).json({ error: e.message || '修复失败' });
+  }
 });
 
 // 笔记

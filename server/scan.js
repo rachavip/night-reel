@@ -29,6 +29,25 @@ function typeOf(name) {
 function isMedia(name) { return !!typeOf(name); }
 function isMediaExt(ext) { return !!EXT_MAP[String(ext).toLowerCase()]; }
 
+// 视频容器体检：后缀是 .mp4 但内容其实是 MPEG-TS 流时，浏览器原生 <video> 解不开。
+// 只读前 16 字节，成本可忽略；扫描时打标记，用户转码后重新扫描标记自动消失。
+function containerIssue(full, type) {
+  if (type !== 'video') return null;
+  try {
+    const fd = fs.openSync(full, 'r');
+    const buf = Buffer.alloc(16);
+    let n = 0;
+    try { n = fs.readSync(fd, buf, 0, 16, 0); } finally { fs.closeSync(fd); }
+    if (n < 8) return null;
+    const ext = path.extname(full).slice(1).toLowerCase();
+    // TS 流以 0x47 同步字节开头（每 188 字节一包），扩展名却是 mp4/mov → 标记
+    if (buf[0] === 0x47 && !['ts', 'm2ts', 'mts'].includes(ext)) return 'ts';
+    // 自称 MP4 却没有 ftyp box → 容器不匹配
+    if (['mp4', 'm4v', 'mov'].includes(ext) && buf.toString('latin1', 4, 8) !== 'ftyp') return 'bad';
+    return null;
+  } catch (_) { return null; }
+}
+
 // 从名称开头提取数字序号：支持 001 / Day01 / 第1课 / 01. / S01E02 等
 // 返回 { num, prefix }，num 为数值，prefix 为数字前的部分（用于分组）
 function extractNumber(name) {
@@ -148,6 +167,7 @@ async function buildChildren(dir, depth = 1, visited = new Set()) {
         path: full,
         type: typeOf(ent.name),
         title: shortTitle(ent.name),
+        issue: containerIssue(full, typeOf(ent.name)),
         ...extractNumber(ent.name),
       });
     }
@@ -176,6 +196,7 @@ async function listEntries(dir) {
         path: path.join(full, f.name),
         type: typeOf(f.name),
         title: shortTitle(f.name),
+        issue: containerIssue(path.join(full, f.name), typeOf(f.name)),
         num: extractNumber(f.name).num,
       })).sort((a, b) => naturalCompare(a.name, b.name));
       // 主类型优先级：视频 > 音频 > 图书 > 图片 > 网页 > 压缩包
@@ -204,6 +225,7 @@ async function listEntries(dir) {
         path: full,
         title: shortTitle(ent.name),
         type: typeOf(ent.name),
+        issue: containerIssue(full, typeOf(ent.name)),
         ...extractNumber(ent.name),
       });
     }
@@ -227,10 +249,10 @@ async function listFolderFiles(dir) {
       const media = inner.filter(i => i.isFile() && isMedia(i.name));
       dirs.push({
         name: ent.name, path: full, title: shortTitle(ent.name),
-        files: media.map(f => ({ name: f.name, path: path.join(full, f.name), type: typeOf(f.name), title: shortTitle(f.name) })),
+        files: media.map(f => ({ name: f.name, path: path.join(full, f.name), type: typeOf(f.name), title: shortTitle(f.name), issue: containerIssue(path.join(full, f.name), typeOf(f.name)) })),
       });
     } else if (isMedia(ent.name)) {
-      files.push({ name: ent.name, path: full, type: typeOf(ent.name), title: shortTitle(ent.name) });
+      files.push({ name: ent.name, path: full, type: typeOf(ent.name), title: shortTitle(ent.name), issue: containerIssue(full, typeOf(ent.name)) });
     }
   }
   files.sort((a, b) => naturalCompare(a.name, b.name));
@@ -298,4 +320,5 @@ module.exports = {
   EXT, EXT_MAP, MEDIA_TYPES, typeOf, isMedia, isMediaExt,
   extractNumber, naturalCompare, shortTitle, buildChildren,
   probe, listEntries, listFolderFiles, makeIntro, findCover, workType, safeReaddir,
+  containerIssue,
 };

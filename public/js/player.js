@@ -11,6 +11,7 @@ let curTab = 0;
 let notes = [];
 let noteSort = 'time';
 let player = null;
+let mts = null;              // mpegts.js 播放器实例（TS 冒充 MP4 的网页直播用）
 let playProbeTimer = null;   // 不支持格式延时探测：给浏览器插件留出接管时间
 let playProbeToken = 0;      // 切集/停播时让旧探测失效，避免误报
 let lastPosition = 0;
@@ -98,7 +99,7 @@ async function load() {
       const s = await api(`/api/share/${encodeURIComponent(_shareCode)}`);
       key = s.key; _shareEp = Number(s.ep);
     }
-    const r = await api(`/api/work/${encodeURIComponent(key)}/entries`);
+    const r = await api(`/api/work/${encodeURIComponent(key)}/entries?_t=${Date.now()}`);
     $('workTitle').textContent = r.work.name;
     $('workPath').textContent = r.work.path;
     entries = r.entries;
@@ -171,9 +172,12 @@ function renderEpList(filter = '') {
     const fi = flatIdx.get(node.path);
     const active = entryIdx === curIndex && curTab === fi;
     const ic = fileIcon(node.name, node.type);
+    // 容器体检未通过（如 TS 冒充 MP4）：在分集列表直接标出，避免用户对着播不出来的文件反复试
+    const bad = node.issue ? `<span class="ep-badge ep-bad" title="文件内容是 ${node.issue === 'ts' ? 'TS 视频流' : '非 MP4 容器'}，浏览器无法直接播放。打开这一集可网页直播（TS）或一键无损修复">不支持播放</span>` : '';
     return `<div class="ep-item ep-child ${active ? 'active' : ''}" style="${indent}" data-i="${entryIdx}" data-file="${fi}" title="${esc(node.name)}">
       ${ic ? `<img class="ep-file-ic" src="${ic}" alt="">` : `<span class="ep-type">${TYPE_LABEL[node.type] || '文件'}</span>`}
       <span style="flex:1">${esc(node.title || node.name)}</span>
+      ${bad}
     </div>`;
   }
   let html = '';
@@ -186,9 +190,11 @@ function renderEpList(filter = '') {
     } else {
       // 顶层散装文件：类型图标 + 名称
       const ic = fileIcon(e.name, e.type);
+      const bad = e.issue ? `<span class="ep-badge ep-bad" title="文件内容是 ${e.issue === 'ts' ? 'TS 视频流' : '非 MP4 容器'}，浏览器无法直接播放。打开这一集可网页直播（TS）或一键无损修复">不支持播放</span>` : '';
       html += `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" data-file="-1" title="${esc(e.name)}">
         ${ic ? `<img class="ep-file-ic" src="${ic}" alt="">` : `<span class="ep-type">${TYPE_LABEL[e.type] || '分集'}</span>`}
         <span style="flex:1">${esc(e.title || e.name)}</span>
+        ${bad}
       </div>`;
     }
   });
@@ -556,7 +562,7 @@ async function selectEntry(i, fileIdx = 0, auto = false) {
       $('controls').hidden = true;
     }
   } else {
-    tabs = [{ name: e.name, path: e.path, type: e.type, title: e.title }];
+    tabs = [{ name: e.name, path: e.path, type: e.type, title: e.title, issue: e.issue }];
     curTab = 0;
     renderTabs();
     await showTab(0, { auto });
@@ -574,6 +580,7 @@ function renderTabs() {
 
 function stopPlayer() {
   clearTimeout(playProbeTimer); playProbeTimer = null; playProbeToken++;
+  if (mts) { try { mts.pause(); mts.unload(); mts.detachMediaElement(); mts.destroy(); } catch (_) {} mts = null; }
   if (player) { try { player.pause(); player.src = ''; } catch (_) {} player = null; }
   $('controls').hidden = true;
   hidePlayError();
@@ -850,6 +857,22 @@ async function showTab(i, opts = {}) {
   stage.style.cssText = '';
 
   if (t.type === 'video') {
+    if (t.issue === 'ts') {
+      // TS 冒充 MP4：浏览器不认这个「盒子」，但 mpegts.js（B 站开源）能在网页里直接解
+      // TS 流（渐进式解析 → MSE 喂给 <video>），零转码秒开；坏流再回退到体检修复面板
+      stage.innerHTML = `<video id="mediaPlayer" playsinline></video>`;
+      player = $('mediaPlayer');
+      $('controls').hidden = false;
+      bindMediaControls(false, !!opts.auto);
+      playTsStream(t, !!opts.auto);
+      return;
+    }
+    if (t.issue) {
+      // 其他容器错配（自称 MP4 却没有标准文件头等）：给体检修复面板
+      showIssuePanel(t, false);
+      $('controls').hidden = true;
+      return;
+    }
     // 不支持的容器（TS/FLV/MKV/RMVB 等）不再直接拦掉：先照常放进 <video>，
     // 让装了支持该格式插件的浏览器就地接管播放；2.5 秒后仍无画面才显示小字提示。
     const ext = extOf(t);
@@ -977,6 +1000,75 @@ async function showTab(i, opts = {}) {
       </div></div>`;
     $('controls').hidden = true;
   }
+}
+
+// ===== TS 流网页直播 + 容器体检修复 =====
+// TS 冒充 MP4：懒加载 mpegts.js（public/vendor 内置，不连外网），渐进式解析 TS →
+// fMP4 → MSE。坏流（编码不支持/文件损坏）报 ERROR 后回退到体检修复面板。
+async function playTsStream(t, auto) {
+  const v = $('mediaPlayer');
+  if (!v) return;
+  try { await ensureScript('/vendor/mpegts.min.js'); }
+  catch (_) { if (player === v) showIssuePanel(t, true); return; }
+  // 组件加载期间用户可能已切到别的集：变了就不再往下走
+  if (!window.mpegts || player !== v || $('mediaPlayer') !== v) return;
+  try {
+    mts = window.mpegts.createPlayer(
+      { type: 'mpegts', isLive: false, url: mediaFileUrl(t.path) },
+      { enableStashBuffer: false, lazyLoad: false }
+    );
+    mts.attachMediaElement(v);
+    mts.load();
+    mts.on(window.mpegts.Events.ERROR, () => {
+      if (player === v) { mts = null; showIssuePanel(t, true); }
+    });
+    if (auto) v.play().catch(() => {});
+  } catch (_) {
+    if (player === v) { mts = null; showIssuePanel(t, true); }
+  }
+}
+
+// 体检未通过的面板：说明问题 + 一键无损修复（服务器 ffmpeg -c copy 原样换「盒子」，
+// 不重编码、零画质损失，修好直接替换原文件，重新扫描后徽章消失）
+function showIssuePanel(t, tsFailed) {
+  const stage = $('stage');
+  const isTs = t.issue === 'ts';
+  const head = isTs ? 'TS 视频流，网页直播没成功' : '不支持在线播放';
+  const why = isTs
+    ? (tsFailed ? 'TS 流里的编码可能不被浏览器支持（如 AC-3 音轨），或文件损坏。' : '')
+    : '此文件自称 MP4 却没有标准文件头，浏览器无法解码。';
+  stage.innerHTML = `<div class="placeholder"><div class="big">!</div><div>${esc(head)}</div>
+    <div style="font-size:12px;color:var(--muted);margin-top:8px;max-width:420px;line-height:1.6">${esc(why)}可以点下面按钮让服务器用 ffmpeg 无损修复：只把数据搬进正确的 MP4 盒子（原画质原音质，一般几秒到几分钟），修好替换原文件后即可正常播放。</div>
+    <button class="btn btn-sm" id="repairBtn" style="margin-top:12px">无损修复此文件</button>
+    <div id="repairMsg" style="font-size:12px;color:#c0392b;margin-top:8px"></div></div>`;
+  $('repairBtn').onclick = () => repairFile(t);
+}
+
+async function repairFile(t) {
+  const btn = $('repairBtn'), msg = $('repairMsg');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '修复中…（大文件要等一会儿，别关页面）';
+  msg.textContent = '';
+  try {
+    await api('/api/repair', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: t.path }),
+    });
+    toast('修复完成，正在刷新…');
+    await refreshEntries();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '无损修复此文件';
+    msg.textContent = '修复失败：' + e.message;
+  }
+}
+
+// 修复后重拉分集列表：体检标记自动消失，接着播当前集
+async function refreshEntries() {
+  const r = await api(`/api/work/${encodeURIComponent(key)}/entries?_t=${Date.now()}`);
+  entries = r.entries;
+  await selectEntry(Math.min(curIndex, entries.length - 1), curTab, false);
 }
 
 // ===== 文档（Office 全家桶）在线阅读：渲染组件内置在服务里（public/vendor/），打开即自动加载（本地脚本、无需外网） =====
