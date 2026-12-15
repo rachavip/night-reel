@@ -1008,10 +1008,25 @@ async function showTab(i, opts = {}) {
 async function playTsStream(t, auto) {
   const v = $('mediaPlayer');
   if (!v) return;
+  // 兜底：有些掐流文件 mpegts.js 既不报错也不出画面（编码不被 MSE 支持等），
+  // 会永远停在黑屏，用户就找不到修复按钮。4 秒内 video 还没就绪 / 播放时间没走动，
+  // 直接回退到带「无损修复此文件」按钮的面板。
+  let settled = false;
+  let fuse = null;
+  const fallback = () => {
+    if (settled || player !== v || $('mediaPlayer') !== v) return;
+    settled = true;
+    clearTimeout(fuse);
+    if (mts) { try { mts.destroy(); } catch (_) {} mts = null; }
+    showIssuePanel(t, true);
+  };
+  fuse = setTimeout(() => {
+    if (v.readyState < 2 || !(v.currentTime > 0)) fallback();
+  }, 4000);
   try { await ensureScript('/vendor/mpegts.min.js'); }
-  catch (_) { if (player === v) showIssuePanel(t, true); return; }
+  catch (_) { fallback(); return; }
   // 组件加载期间用户可能已切到别的集：变了就不再往下走
-  if (!window.mpegts || player !== v || $('mediaPlayer') !== v) return;
+  if (!window.mpegts || player !== v || $('mediaPlayer') !== v) { clearTimeout(fuse); return; }
   try {
     mts = window.mpegts.createPlayer(
       { type: 'mpegts', isLive: false, url: mediaFileUrl(t.path) },
@@ -1019,13 +1034,9 @@ async function playTsStream(t, auto) {
     );
     mts.attachMediaElement(v);
     mts.load();
-    mts.on(window.mpegts.Events.ERROR, () => {
-      if (player === v) { mts = null; showIssuePanel(t, true); }
-    });
+    mts.on(window.mpegts.Events.ERROR, fallback);
     if (auto) v.play().catch(() => {});
-  } catch (_) {
-    if (player === v) { mts = null; showIssuePanel(t, true); }
-  }
+  } catch (_) { fallback(); }
 }
 
 // 体检未通过的面板：说明问题 + 一键无损修复（服务器 ffmpeg -c copy 原样换「盒子」，
