@@ -58,7 +58,7 @@ const foldedSet = new Set();
 // 深度优先展平某棵子树里的所有文件（顺序与树展示顺序一致），作为播放 tabs
 function flattenFiles(nodes, group, out = []) {
   for (const n of nodes || []) {
-    if (n.kind === 'file') out.push({ name: n.name, path: n.path, type: n.type, title: n.title, group });
+    if (n.kind === 'file') out.push({ name: n.name, path: n.path, type: n.type, title: n.title, group, issue: n.issue });
     else flattenFiles(n.children, n.title || n.name, out);
   }
   return out;
