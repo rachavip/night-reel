@@ -135,6 +135,17 @@ $('introSave').onclick = async () => {
   } catch (e) { toast('保存失败：' + e.message); }
 };
 
+// 分集列表的体检徽章：TS 流已能内置直播 → 蓝色「TS 直连」；真容器错配 → 红标。
+// 两者都给「转码」按钮：点了直接走服务器无损换容器（不重编码、原画质），不依赖播放区修复面板。
+function issueBadge(node) {
+  if (!node.issue) return '';
+  const fix = `<button class="ep-fix-btn" data-fix="${esc(node.path)}" title="无损转成标准 MP4（原画质原音质，几秒到几分钟）">转码</button>`;
+  if (node.issue === 'ts') {
+    return `<span class="ep-badge ep-ts" title="这是 TS 视频流（文件名是 mp4 但内容不是标准 MP4）。夜映可直接直播；点「转码」可无损转成标准 MP4">TS 直连</span>${fix}`;
+  }
+  return `<span class="ep-badge ep-bad" title="容器与扩展名不符，浏览器无法直接播放。点「转码」可无损修复成标准 MP4">不支持播放</span>${fix}`;
+}
+
 function renderEpList(filter = '') {
   const f = filter.toLowerCase();
   const selfMatch = n => !f || (n.title + n.name).toLowerCase().includes(f);
@@ -172,8 +183,7 @@ function renderEpList(filter = '') {
     const fi = flatIdx.get(node.path);
     const active = entryIdx === curIndex && curTab === fi;
     const ic = fileIcon(node.name, node.type);
-    // 容器体检未通过（如 TS 冒充 MP4）：在分集列表直接标出，避免用户对着播不出来的文件反复试
-    const bad = node.issue ? `<span class="ep-badge ep-bad" title="文件内容是 ${node.issue === 'ts' ? 'TS 视频流' : '非 MP4 容器'}，浏览器无法直接播放。打开这一集可网页直播（TS）或一键无损修复">不支持播放</span>` : '';
+    const bad = issueBadge(node);
     return `<div class="ep-item ep-child ${active ? 'active' : ''}" style="${indent}" data-i="${entryIdx}" data-file="${fi}" title="${esc(node.name)}">
       ${ic ? `<img class="ep-file-ic" src="${ic}" alt="">` : `<span class="ep-type">${TYPE_LABEL[node.type] || '文件'}</span>`}
       <span style="flex:1">${esc(node.title || node.name)}</span>
@@ -190,7 +200,7 @@ function renderEpList(filter = '') {
     } else {
       // 顶层散装文件：类型图标 + 名称
       const ic = fileIcon(e.name, e.type);
-      const bad = e.issue ? `<span class="ep-badge ep-bad" title="文件内容是 ${e.issue === 'ts' ? 'TS 视频流' : '非 MP4 容器'}，浏览器无法直接播放。打开这一集可网页直播（TS）或一键无损修复">不支持播放</span>` : '';
+      const bad = issueBadge(e);
       html += `<div class="ep-item ${i === curIndex ? 'active' : ''} ${e.empty ? 'empty' : ''}" data-i="${i}" data-file="-1" title="${esc(e.name)}">
         ${ic ? `<img class="ep-file-ic" src="${ic}" alt="">` : `<span class="ep-type">${TYPE_LABEL[e.type] || '分集'}</span>`}
         <span style="flex:1">${esc(e.title || e.name)}</span>
@@ -212,6 +222,29 @@ function renderEpList(filter = '') {
         return;
       }
       selectEntry(Number(el.dataset.i), Number(el.dataset.file), true);
+    };
+  });
+  // 「转码」按钮：阻止冒泡避免误触发整行播放；直接走服务器无损换容器，完成后刷新列表让徽章消失
+  $('epList').querySelectorAll('.ep-fix-btn').forEach(btn => {
+    btn.onclick = async ev => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      if (btn.disabled) return;
+      const file = btn.dataset.fix;
+      btn.disabled = true;
+      btn.textContent = '转码中…';
+      try {
+        await api('/api/repair', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: file }),
+        });
+        toast('转码完成，正在刷新…');
+        await refreshEntries();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = '转码';
+        toast('转码失败：' + e.message);
+      }
     };
   });
 }

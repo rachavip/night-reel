@@ -778,6 +778,12 @@ body.wide .stage { aspect-ratio: auto; height: 100%; border-radius: 0; }
 .ep-folder .ep-name { font-weight: 600; }
 .ep-badge { font-size: 10px; color: var(--muted); flex: none; }
 .ep-badge.ep-bad { color: var(--danger, #dc2626); font-weight: 600; }
+/* TS 流已能内置直播：蓝色中性标记，不再误导为「不支持」 */
+.ep-badge.ep-ts { color: var(--blue, #3b82f6); font-weight: 600; }
+/* 分集列表里的「转码」小按钮：不抢行点击，点了直接无损转标准 MP4 */
+.ep-fix-btn { margin-left: 6px; padding: 1px 6px; font-size: 10px; line-height: 1.5; color: var(--blue, #3b82f6); background: transparent; border: 1px solid var(--blue, #3b82f6); border-radius: 4px; cursor: pointer; flex: none; }
+.ep-fix-btn:hover:not(:disabled) { color: #fff; background: var(--blue, #3b82f6); }
+.ep-fix-btn:disabled { opacity: .55; cursor: default; }
 /* 修正：.ep-badge 在首页作品卡片里是绝对定位角标（第 180 行，钉在卡片右下角）；
    分集列表复用了同名类，导致列表内所有徽章全部叠到面板右下角互相覆盖。
    列表内的徽章强制回到文档流，随行内排列；首页卡片角标不受影响 */
